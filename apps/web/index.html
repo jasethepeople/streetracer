@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#101718" />
+    <meta name="description" content="Drive an arcade car through real OpenStreetMap streets." />
+    <title>OpenStreetRacer — Real Streets, Arcade Driving</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="map" aria-label="Interactive OpenStreetMap"></div>
+      <div id="minimap" aria-hidden="true"></div>
+      <div id="car" aria-hidden="true"><span></span></div>
+      <header class="topbar">
+        <a class="brand" href="#" aria-label="OpenStreetRacer home"
+          ><span class="brand-mark">OSR</span><span>OPENSTREETRACER</span></a
+        >
+        <div class="location-card">
+          <div class="location-caption">DRIVING IN</div>
+          <div id="location-label" class="location-label">Denver, Colorado</div>
+          <div id="status" class="status" aria-live="polite">Loading the map…</div>
+        </div>
+      </header>
+      <form id="city-search" class="search-panel" role="search">
+        <label for="city-query">Find a city</label>
+        <div class="search-row">
+          <input
+            id="city-query"
+            name="q"
+            type="search"
+            minlength="3"
+            placeholder="Search a city or place"
+            autocomplete="off"
+          />
+          <button type="submit">Go</button>
+        </div>
+        <button id="use-location" class="location-button" type="button">Use my location</button>
+        <p id="search-message" class="search-message" aria-live="polite"></p>
+      </form>
+      <section class="speed-card" aria-label="Driving status">
+        <div class="speed-caption">SPEED</div>
+        <div id="speed" class="speed-value">0 km/h</div>
+        <div id="street" class="street-name">Finding a street…</div>
+      </section>
+      <div class="controls-help" aria-hidden="true">
+        <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows
+      </div>
+      <div id="joystick" class="joystick" aria-label="Touch driving joystick" role="application">
+        <div class="joystick-ring"><div id="joystick-knob" class="joystick-knob"></div></div>
+        <span>DRIVE</span>
+      </div>
+      <div class="osm-credit">
+        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer"
+          >© OpenStreetMap contributors</a
+        >
+        <span aria-hidden="true">·</span>
+        <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a>
+        <span aria-hidden="true">·</span>
+        <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">OpenMapTiles</a>
+      </div>
+      <div id="map-error" class="map-error" role="alert" hidden></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
