@@ -1,13 +1,21 @@
-import type { DriveInput } from '@openstreet-racer/vehicle';
+import type { PlayerInput } from '@openstreet-racer/shared';
 
 const FORWARD_KEYS = new Set(['w', 'arrowup']);
-const REVERSE_KEYS = new Set(['s', 'arrowdown']);
+const BRAKE_KEYS = new Set(['s', 'arrowdown']);
 const LEFT_KEYS = new Set(['a', 'arrowleft']);
 const RIGHT_KEYS = new Set(['d', 'arrowright']);
+const HANDBRAKE_KEYS = new Set(['space']);
+const CONTROL_KEYS = new Set([
+  ...FORWARD_KEYS,
+  ...BRAKE_KEYS,
+  ...LEFT_KEYS,
+  ...RIGHT_KEYS,
+  ...HANDBRAKE_KEYS,
+]);
 
 export class InputController {
   private readonly pressed = new Set<string>();
-  private touchThrottle = 0;
+  private touchVertical = 0;
   private touchSteering = 0;
   private readonly joystick: HTMLElement;
   private readonly knob: HTMLElement;
@@ -24,7 +32,7 @@ export class InputController {
     this.knob = knob;
     this.keyDownHandler = (event) => this.onKeyDown(event);
     this.keyUpHandler = (event) => this.onKeyUp(event);
-    this.blurHandler = () => this.pressed.clear();
+    this.blurHandler = () => this.clearInput();
     this.pointerDownHandler = (event) => this.onPointerDown(event);
     this.pointerMoveHandler = (event) => this.onPointerMove(event);
     this.pointerUpHandler = (event) => this.onPointerUp(event);
@@ -37,18 +45,15 @@ export class InputController {
     this.joystick.addEventListener('pointercancel', this.pointerUpHandler);
   }
 
-  read(): DriveInput {
-    const keyboardThrottle = Number(this.hasAny(FORWARD_KEYS)) - Number(this.hasAny(REVERSE_KEYS));
+  read(): PlayerInput {
     const keyboardSteering = Number(this.hasAny(RIGHT_KEYS)) - Number(this.hasAny(LEFT_KEYS));
+    const touchThrottle = Math.max(this.touchVertical, 0);
+    const touchBrake = Math.max(-this.touchVertical, 0);
     return {
-      throttle:
-        Math.abs(this.touchThrottle) > Math.abs(keyboardThrottle)
-          ? this.touchThrottle
-          : keyboardThrottle,
-      steering:
-        Math.abs(this.touchSteering) > Math.abs(keyboardSteering)
-          ? this.touchSteering
-          : keyboardSteering,
+      steer: strongest(this.touchSteering, keyboardSteering),
+      throttle: Math.max(Number(this.hasAny(FORWARD_KEYS)), touchThrottle),
+      brake: Math.max(Number(this.hasAny(BRAKE_KEYS)), touchBrake),
+      handbrake: Number(this.hasAny(HANDBRAKE_KEYS)),
     };
   }
 
@@ -60,6 +65,7 @@ export class InputController {
     this.joystick.removeEventListener('pointermove', this.pointerMoveHandler);
     this.joystick.removeEventListener('pointerup', this.pointerUpHandler);
     this.joystick.removeEventListener('pointercancel', this.pointerUpHandler);
+    this.clearInput();
   }
 
   private hasAny(keys: Set<string>): boolean {
@@ -67,15 +73,14 @@ export class InputController {
   }
 
   private onKeyDown(event: KeyboardEvent): void {
-    const key = event.key.toLowerCase();
-    if (![...FORWARD_KEYS, ...REVERSE_KEYS, ...LEFT_KEYS, ...RIGHT_KEYS].includes(key)) return;
-    if (document.activeElement instanceof HTMLInputElement) return;
+    const key = keyName(event);
+    if (!CONTROL_KEYS.has(key) || isInteractiveTarget(event.target)) return;
     event.preventDefault();
     this.pressed.add(key);
   }
 
   private onKeyUp(event: KeyboardEvent): void {
-    this.pressed.delete(event.key.toLowerCase());
+    this.pressed.delete(keyName(event));
   }
 
   private onPointerDown(event: PointerEvent): void {
@@ -95,17 +100,40 @@ export class InputController {
     const x = deltaX * scale;
     const y = deltaY * scale;
     this.touchSteering = clamp(x / radius, -1, 1);
-    this.touchThrottle = clamp(-y / radius, -1, 1);
+    this.touchVertical = clamp(-y / radius, -1, 1);
     this.knob.style.transform = `translate(${x}px, ${y}px)`;
   }
 
   private onPointerUp(event: PointerEvent): void {
     if (this.pointerId !== event.pointerId) return;
     this.pointerId = null;
-    this.touchThrottle = 0;
+    this.touchVertical = 0;
     this.touchSteering = 0;
     this.knob.style.transform = 'translate(0, 0)';
   }
+
+  private clearInput(): void {
+    this.pressed.clear();
+    this.pointerId = null;
+    this.touchVertical = 0;
+    this.touchSteering = 0;
+    this.knob.style.transform = 'translate(0, 0)';
+  }
+}
+
+function keyName(event: KeyboardEvent): string {
+  return event.code === 'Space' ? 'space' : event.key.toLowerCase();
+}
+
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    Boolean(target.closest('input, textarea, select, button, a, [contenteditable="true"]'))
+  );
+}
+
+function strongest(touch: number, keyboard: number): number {
+  return Math.abs(touch) > Math.abs(keyboard) ? touch : keyboard;
 }
 
 function clamp(value: number, minimum: number, maximum: number): number {

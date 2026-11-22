@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@openstreet-racer/game": "workspace:*",
     "@openstreet-racer/shared": "workspace:*",
     "@openstreet-racer/ui": "workspace:*",
     "@openstreet-racer/vehicle": "workspace:*",

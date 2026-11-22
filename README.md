@@ -19,17 +19,19 @@ Controls:
 - **S / ↓** brake or reverse
 - **A / ←** steer left
 - **D / →** steer right
+- **Space** handbrake
 - On touchscreens, use the on-screen joystick.
 
 The map includes visible `© OpenStreetMap contributors` attribution. OpenFreeMap also supplies the style's own attribution. The browser controls its User-Agent; the search request uses the page origin as its Referer. Nominatim's public service is for low-volume use, so the app uses explicit form submissions rather than autocomplete and keeps a bounded in-memory result cache.
 
 ## Workspace
 
-- `apps/web` — Vite browser game, MapLibre map, input, and geolocation/search.
-- `packages/world` — local coordinate math, rendered-road snapping, and off-road slowdown.
-- `packages/vehicle` — deterministic arcade driving stepper.
-- `packages/ui` — HUD and keyboard/touch controls.
-- `packages/shared` — shared data types and map constants.
+- `apps/web` — Vite app that orchestrates the simulation and renders the MapLibre world.
+- `packages/game` — plain-data game state and fixed 60 Hz simulation entry points.
+- `packages/vehicle` — deterministic vehicle movement logic that consumes player inputs.
+- `packages/world` — local coordinate math, rendered-road geometry, snapping, and off-road slowdown.
+- `packages/ui` — read-only HUD rendering and keyboard/touch input sampling.
+- `packages/shared` — shared input, state, and map data types/constants.
 
 Useful commands:
 

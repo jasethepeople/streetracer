@@ -45,10 +45,11 @@
   /web          Browser client (Vite + TS)
   /server       Multiplayer + persistence (Phase 5)
 /packages
+  /game         Plain-data game state + fixed-step simulation
   /world        OSM tile fetch, road/building extraction, chunking
-  /vehicle      Car physics + controls
-  /ui           HUD, menus, minimap
-  /shared       Types, constants, net protocol
+  /vehicle      Vehicle movement logic
+  /ui           HUD, controls, menus, minimap
+  /shared       Input/state types, constants, net protocol
 /tools
   /tiles        Scripts to build/host PMTiles for a region
 /docs
@@ -79,6 +80,13 @@
 - [x] HUD: speed, OSM street name, and minimap
 
 **Status:** Desktop and phone-sized browser previews, tests, type checks, lint, formatting, and production build all pass. The live-site part remains pending GitHub Pages setup.
+
+### Phase 2 foundation: simulation architecture
+
+- [x] Keep car positions, velocities, and road constraints in the plain-data `packages/game/src/state.ts` module
+- [x] Sample keyboard/touch controls into `PlayerInput` objects; game logic consumes them
+- [x] Advance gameplay on fixed 60 Hz steps, independent of render frame rate
+- [x] Keep rendering read-only and preserve the Phase 1 map, HUD, and road behavior
 
 ### Phase 2: Real driving physics + 3D world
 
@@ -156,4 +164,4 @@
 
 ## What's next: Phase 2
 
-After publishing the Phase 1 MVP, add a Three.js scene using the existing local-meter coordinate helpers, then extract OSM roads and buildings into 3D geometry and add Rapier vehicle physics. Keep tile extraction and road processing inside `packages/world`; none of that Phase 2 work is included here.
+Add the Three.js scene synced to MapLibre coordinates using the existing local-meter helpers. Then extract OSM roads and buildings into 3D geometry, with safe fallbacks for missing tags. Keep tile extraction and road processing inside `packages/world`. Phase 2 development does not depend on publishing Phase 1; GitHub Pages setup is a separate release task.

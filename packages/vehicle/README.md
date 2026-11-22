@@ -1,3 +1,3 @@
 # `@openstreet-racer/vehicle`
 
-Deterministic arcade vehicle stepper. The browser app owns input sampling and passes normalized throttle and steering values once per simulation frame.
+Deterministic arcade vehicle stepper. The UI samples keyboard and touch controls into normalized `PlayerInput` objects; the game package applies them during fixed 60 Hz simulation steps.

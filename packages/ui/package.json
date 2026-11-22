@@ -10,7 +10,7 @@
     }
   },
   "dependencies": {
-    "@openstreet-racer/vehicle": "workspace:*"
+    "@openstreet-racer/shared": "workspace:*"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json"
