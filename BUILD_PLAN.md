@@ -1,0 +1,159 @@
+# OpenStreetRacer (working title): Open-Source, Open-World Driving Game on Real Maps
+
+**Vision:** A free, fully open-source open-world game set on the real planet. Anyone, anywhere opens it and the world is already there (real roads, real buildings, from OpenStreetMap). Players drive, then eventually build missions, add content, and play together. No corporate gatekeepers. Long-term it can grow into an open-source "GTA-style" sandbox.
+
+**Legal note:** Don't use the GTA name, art, sounds, or code. Make an original game with its own name and assets. "GTA-style" is a design inspiration, not a branding or asset source.
+
+---
+
+## 1. Principles
+
+1. **Playable at every phase.** Each milestone ends with something you can open in a browser and drive.
+2. **Runs in the browser.** No install, works on phones and laptops, easy for contributors.
+3. **Real world by default.** Roads and buildings come from open data, not hand-built levels.
+4. **Everything open.** Code, tools, and assets are all under open licenses.
+5. **Small PRs, boring tech.** Easy for strangers to contribute.
+
+---
+
+## 2. Tech Stack (proposed)
+
+| Layer                                  | Choice                                                                    | Why                                                          |
+| -------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Language                               | TypeScript                                                                | One language client and server, huge contributor pool        |
+| Build                                  | Vite + pnpm                                                               | Fast, simple                                                 |
+| Map / data                             | **OpenStreetMap** data via vector tiles                                   | Free, global, open                                           |
+| Tile source (dev)                      | OpenFreeMap or Protomaps (PMTiles)                                        | Free OSM vector tiles, no API key                            |
+| Tile source (prod)                     | Self-hosted PMTiles on any static host                                    | No dependency on someone else's server                       |
+| 2D map view (Phase 1)                  | MapLibre GL JS                                                            | Open-source fork of Mapbox GL, no token                      |
+| 3D view (Phase 2+)                     | Three.js                                                                  | Mature, huge community                                       |
+| Physics                                | Rapier (WASM)                                                             | Fast, open, good vehicle support                             |
+| Road graph / routing (AI traffic, GPS) | Valhalla or OSRM (server) or own graph from OSM                           | Open routing engines                                         |
+| Multiplayer (Phase 5)                  | Colyseus or plain WebSockets + Node                                       | Authoritative server, room per map cell                      |
+| Persistence                            | SQLite → Postgres + PostGIS                                               | Player-made content tied to coordinates                      |
+| License (code)                         | **AGPL-3.0** (keeps forks open) or MIT (max freedom). Pick one on day one | Fits the anti-corporate goal; AGPL stops closed hosted forks |
+| License (assets)                       | CC0 / CC-BY only                                                          | Keep the whole repo clean                                    |
+
+**Data license warning:** OSM data is **ODbL**. You must credit "© OpenStreetMap contributors" in the UI, and if you publish a derived database (like cached road graphs), it must stay ODbL. Game code can still be MIT or AGPL.
+
+---
+
+## 3. Architecture
+
+```
+/apps
+  /web          Browser client (Vite + TS)
+  /server       Multiplayer + persistence (Phase 5)
+/packages
+  /world        OSM tile fetch, road/building extraction, chunking
+  /vehicle      Car physics + controls
+  /ui           HUD, menus, minimap
+  /shared       Types, constants, net protocol
+/tools
+  /tiles        Scripts to build/host PMTiles for a region
+/docs
+```
+
+**Core idea: chunked world.** Slice the planet into tile cells (Web Mercator z14 is a good start). The client loads only the cells around the player, converts OSM features into game geometry (road meshes, building extrusions, collision shapes), and unloads distant cells. The same cell ID later becomes the multiplayer "room" and the key for player-made content.
+
+---
+
+## 4. Milestones
+
+### Phase 0: Repo and foundation (day 1)
+
+- [x] Create the local repository, choose AGPL-3.0-or-later, and add README, CONTRIBUTING, and CODE_OF_CONDUCT
+- [x] pnpm workspace, Vite + TypeScript, ESLint/Prettier, and GitHub Actions CI
+- [x] Add GitHub Pages deployment and pull-request preview workflows
+- [x] Keep visible OSM attribution in the game UI
+
+**Status:** The local production build is verified. A live Pages URL still requires a GitHub remote and the repository's Pages source to be enabled.
+
+### Phase 1: Drive a dot on a real map (MVP)
+
+- [x] MapLibre map in the browser with OpenStreetMap vector tiles via OpenFreeMap
+- [x] Browser geolocation with a city-search fallback and Denver default
+- [x] 2D car with arcade keyboard and touch joystick controls
+- [x] Camera follows the car and rotates with its heading
+- [x] Query rendered road geometry and apply soft snapping plus off-road slowdown in `packages/world`
+- [x] HUD: speed, OSM street name, and minimap
+
+**Status:** Desktop and phone-sized browser previews, tests, type checks, lint, formatting, and production build all pass. The live-site part remains pending GitHub Pages setup.
+
+### Phase 2: Real driving physics + 3D world
+
+- [ ] Three.js scene synced to map coordinates (lon/lat → local meters)
+- [ ] Extract OSM roads to ribbon meshes (width from `highway` type and `lanes` tag)
+- [ ] Extrude OSM buildings (`height` / `building:levels` tags, fallback to random height)
+- [ ] Ground, water, parks from landuse/natural layers
+- [ ] Rapier vehicle physics (raycast vehicle), building colliders
+- [ ] Chunk loading/unloading by tile cell, with a worker thread for geometry generation
+- [ ] Day/night cycle, basic lighting
+
+**Done when:** you drive a physically simulated car through a 3D version of your real street.
+
+### Phase 3: Living world
+
+- [ ] Build a road graph from OSM (nodes, edges, one-way, speed limits)
+- [ ] AI traffic cars following the graph, obeying lanes and basic intersections
+- [ ] Pedestrians on sidewalks/footways
+- [ ] Traffic lights at OSM-tagged signals
+- [ ] GPS route to a destination (Valhalla/OSRM or own A*)
+- [ ] Sound: engine, tires, ambient (CC0 assets)
+
+### Phase 4: Game loop
+
+- [ ] Missions: A→B deliveries, timed races, taxi fares generated from real POIs (shops, restaurants from OSM)
+- [ ] Simple economy: earn money, buy/upgrade cars
+- [ ] Save progress locally (IndexedDB)
+- [ ] Vehicle variety (sedan, truck, bike), community-contributed models
+
+### Phase 5: Multiplayer and "everyone's game"
+
+- [ ] Authoritative Node server, one room per tile cell cluster
+- [ ] See other players driving in the same area, voice/text chat optional
+- [ ] Accounts (optional, OAuth) or anonymous handles
+- [ ] **Player-made content layer:** missions, ramps, props, races placed at real coordinates, stored in PostGIS, reviewed by votes/moderation
+- [ ] Federation idea: anyone can run their own server for their region, and a public directory links them
+
+### Phase 6: Community and modding
+
+- [ ] Mod API (vehicles, missions, scripts) with sandboxed scripting
+- [ ] In-game mission editor
+- [ ] Docs, tutorials, contributor roadmap, translations
+
+---
+
+## 5. Key Technical Risks
+
+| Risk                                                    | Mitigation                                                                       |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| OSM data is messy or missing (no heights, odd geometry) | Defaults and procedural fallbacks; never assume tags exist                       |
+| Tile servers rate-limit or disappear                    | Use PMTiles on static hosting; document self-hosting                             |
+| Mobile performance                                      | Strict chunk budget, LODs, instancing, test on a mid-range phone every milestone |
+| Coordinate precision at world scale                     | Use a local origin that re-centers (floating origin)                             |
+| Multiplayer cheating / abuse                            | Server authoritative physics for important state, reporting, rate limits         |
+| Moderation of player-made content                       | Start with reports + admin tools; keep content opt-in per region                 |
+| Scope creep                                             | Ship each phase before starting the next                                         |
+
+---
+
+## 6. First Week Checklist
+
+1. Repo + license + CI
+2. MapLibre map showing your own city
+3. A dot you can drive with the keyboard
+4. Geolocation start point
+5. Post it publicly and ask for contributors
+
+---
+
+## 7. Credits and Data
+
+- Map data: © OpenStreetMap contributors (ODbL)
+- Map rendering: MapLibre GL JS (BSD)
+- 3D: Three.js (MIT), Physics: Rapier (Apache-2.0)
+
+## What's next: Phase 2
+
+After publishing the Phase 1 MVP, add a Three.js scene using the existing local-meter coordinate helpers, then extract OSM roads and buildings into 3D geometry and add Rapier vehicle physics. Keep tile extraction and road processing inside `packages/world`; none of that Phase 2 work is included here.
