@@ -1,6 +1,6 @@
 # OpenStreetRacer
 
-An original, open-source browser driving game on real OpenStreetMap streets. Phase 1 is a small 2D arcade prototype: the map follows a top-down car, roads gently guide it back toward rendered road centerlines, and leaving the road slows it down. No GTA assets, names, sounds, or code are used.
+A free, open-source browser driving game on real OpenStreetMap streets. The Phase 2 prototype renders a Three.js world from z14 OpenFreeMap vector tiles, streams real roads and buildings around the player, and drives a Rapier-simulated car with building collisions. The earlier MapLibre view remains as a minimap. No GTA assets, names, sounds, or code are used.
 
 ## Run locally
 
@@ -11,7 +11,7 @@ pnpm install
 pnpm dev
 ```
 
-Open the local URL Vite prints. The game starts in Denver as a fallback and asks for browser location; allow it to start near you, or search for a city. The page works without API keys. OpenFreeMap's Liberty vector style supplies the map; Nominatim city lookup runs only after an explicit search submission, is debounced, cached in a bounded in-memory map, and rate-limited to at most one request per second.
+Open the local URL Vite prints. The game starts in Denver as a fallback and asks for browser location; allow it to start near you, or search for a city. It uses OpenFreeMap's public z14 vector tiles and needs no API keys. Nominatim city lookup runs only after an explicit search submission, is debounced, cached in a bounded in-memory map, and rate-limited to at most one request per second.
 
 Controls:
 
@@ -20,16 +20,18 @@ Controls:
 - **A / ←** steer left
 - **D / →** steer right
 - **Space** handbrake
-- On touchscreens, use the on-screen joystick.
+- **C** toggle chase / hood camera
+- **F3** show/hide FPS, draw-call, triangle, and chunk counters
+- On touchscreens, use the on-screen joystick and camera button.
 
 The map includes visible `© OpenStreetMap contributors` attribution. OpenFreeMap also supplies the style's own attribution. The browser controls its User-Agent; the search request uses the page origin as its Referer. Nominatim's public service is for low-volume use, so the app uses explicit form submissions rather than autocomplete and keeps a bounded in-memory result cache.
 
 ## Workspace
 
-- `apps/web` — Vite app that orchestrates the simulation and renders the MapLibre world.
-- `packages/game` — plain-data game state and fixed 60 Hz simulation entry points.
-- `packages/vehicle` — deterministic vehicle movement logic that consumes player inputs.
-- `packages/world` — local coordinate math, rendered-road geometry, snapping, and off-road slowdown.
+- `apps/web` — Vite app, Three.js renderer, z14 OpenFreeMap tile loader, geometry worker, chunk streaming, and MapLibre minimap.
+- `packages/game` — plain-data game state and fixed 60 Hz simulation boundary.
+- `packages/vehicle` — Rapier raycast-vehicle physics plus the deterministic Phase 1 vehicle stepper.
+- `packages/world` — Web Mercator tile math, local coordinates, road ribbons, lane markings, land/building meshes, and road-aligned spawning.
 - `packages/ui` — read-only HUD rendering and keyboard/touch input sampling.
 - `packages/shared` — shared input, state, and map data types/constants.
 
@@ -53,4 +55,4 @@ OpenFreeMap's public Liberty vector style needs no key. Nominatim is queried onl
 
 ## License and data
 
-The code is licensed under **GNU AGPL-3.0-or-later**; see `LICENSE`. OpenStreetMap data is © OpenStreetMap contributors and is available under the ODbL. MapLibre GL JS is BSD-3-Clause. OpenFreeMap's own attribution remains visible alongside the required OSM credit.
+The code is licensed under **GNU AGPL-3.0-or-later**; see `LICENSE`. OpenStreetMap data is © OpenStreetMap contributors and is available under the ODbL. MapLibre GL JS is BSD-3-Clause, Three.js is MIT, and Rapier is Apache-2.0. OpenFreeMap and OpenMapTiles attribution remains visible alongside the required OSM credit.

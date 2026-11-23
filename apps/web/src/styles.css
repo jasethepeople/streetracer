@@ -45,70 +45,23 @@ button {
   color: inherit;
 }
 
-#map {
+#world {
   position: absolute;
   inset: 0;
-  background: #d9dfd8;
+  background: linear-gradient(#90a9a4, #d3d1b8 58%, #62715d);
 }
 
-#map .maplibregl-canvas {
+#world canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
   outline: none;
+  touch-action: none;
 }
 
 #app {
   position: relative;
   isolation: isolate;
-}
-
-#car {
-  position: absolute;
-  z-index: 4;
-  top: 50%;
-  left: 50%;
-  width: 24px;
-  height: 42px;
-  transform: translate(-50%, -50%);
-  border: 2px solid #f2fff9;
-  border-radius: 9px 9px 7px 7px;
-  background: linear-gradient(90deg, #08a876 0%, #25d99f 48%, #08a876 100%);
-  box-shadow:
-    0 2px 12px rgba(0, 0, 0, 0.55),
-    0 0 0 3px rgba(10, 20, 20, 0.48);
-  pointer-events: none;
-}
-
-#car::before {
-  position: absolute;
-  top: 6px;
-  left: 4px;
-  width: 12px;
-  height: 13px;
-  border-radius: 4px 4px 2px 2px;
-  background: #183c3b;
-  content: '';
-}
-
-#car::after {
-  position: absolute;
-  top: -9px;
-  left: 5px;
-  width: 0;
-  height: 0;
-  border-right: 6px solid transparent;
-  border-bottom: 9px solid #eafff4;
-  border-left: 6px solid transparent;
-  content: '';
-}
-
-#car span {
-  position: absolute;
-  right: -4px;
-  bottom: 6px;
-  left: -4px;
-  height: 7px;
-  border: 1px solid rgba(234, 255, 244, 0.8);
-  border-radius: 3px;
-  background: #14765e;
 }
 
 .topbar {
@@ -128,6 +81,7 @@ button {
 .search-panel,
 .speed-card,
 .controls-help,
+.camera-toggle,
 .joystick,
 #minimap,
 .osm-credit,
@@ -332,6 +286,20 @@ kbd {
   outline: none;
 }
 
+.camera-toggle {
+  position: absolute;
+  z-index: 6;
+  right: 20px;
+  bottom: max(176px, calc(env(safe-area-inset-bottom) + 164px));
+  padding: 9px 12px;
+  border-radius: 12px;
+  color: #f3f8f6;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
 #minimap::after {
   position: absolute;
   top: 50%;
@@ -450,6 +418,13 @@ kbd {
   }
 }
 
+@media (pointer: coarse) and (max-height: 560px) {
+  .camera-toggle {
+    right: 150px;
+    bottom: max(20px, env(safe-area-inset-bottom));
+  }
+}
+
 @media (max-width: 640px) {
   .topbar {
     top: max(10px, env(safe-area-inset-top));
@@ -500,6 +475,10 @@ kbd {
     display: none;
   }
 
+  .joystick {
+    display: flex;
+  }
+
   .speed-card {
     bottom: max(42px, calc(env(safe-area-inset-bottom) + 30px));
     left: 10px;
@@ -531,8 +510,38 @@ kbd {
     height: 132px;
   }
 
+  .camera-toggle {
+    right: 12px;
+    bottom: max(174px, calc(env(safe-area-inset-bottom) + 154px));
+  }
+
   .osm-credit {
     bottom: 3px;
     font-size: 9px;
+  }
+}
+.debug-overlay {
+  position: absolute;
+  z-index: 9;
+  top: 132px;
+  right: 20px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(5, 12, 14, 0.78);
+  color: #c7f8e4;
+  font:
+    11px/1.45 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  white-space: pre-line;
+  pointer-events: none;
+}
+
+@media (max-width: 640px) {
+  .debug-overlay {
+    top: 92px;
+    right: 10px;
   }
 }

@@ -90,15 +90,19 @@
 
 ### Phase 2: Real driving physics + 3D world
 
-- [ ] Three.js scene synced to map coordinates (lon/lat → local meters)
-- [ ] Extract OSM roads to ribbon meshes (width from `highway` type and `lanes` tag)
-- [ ] Extrude OSM buildings (`height` / `building:levels` tags, fallback to random height)
-- [ ] Ground, water, parks from landuse/natural layers
-- [ ] Rapier vehicle physics (raycast vehicle), building colliders
-- [ ] Chunk loading/unloading by tile cell, with a worker thread for geometry generation
-- [ ] Day/night cycle, basic lighting
+- [x] Three.js scene synced to MapLibre coordinates through the floating local-meter origin
+- [x] OpenFreeMap z14 OSM roads as width/class-aware ribbons with simple lane markings
+- [x] OSM buildings extruded from height/level tags; stable varied height fallback for missing/short render tags
+- [x] Ground, parks, and water rendered from OpenMapTiles landcover, landuse, water, and waterway layers
+- [x] Rapier raycast vehicle with suspension, fixed-step inputs, and solid building colliders
+- [x] Nearby z14 chunks stream in/out; geometry is generated in a worker and capped at 15,000 triangles per chunk
+- [x] Chase and hood camera toggle; F3 FPS, draw-call, triangle, and chunk debug overlay
+- [x] Day/night cycle and basic lighting
+- [ ] Verify 60 FPS and hitch-free chunk transitions on a physical mid-range phone
 
-**Done when:** you drive a physically simulated car through a 3D version of your real street.
+**Status:** The 3D prototype is playable in the browser; 9 nearby cells load, the player aligns to a nearby road, and unit tests cover vehicle motion, heading, building collisions, tile addressing, and the triangle cap. The headless browser uses SwiftShader software rendering (5–8 FPS), so it cannot validate performance on real phone hardware.
+
+**Done when:** you drive a physically simulated car through your real 3D street, buildings stop it, and chunk streaming meets the phone performance target.
 
 ### Phase 3: Living world
 
@@ -162,6 +166,6 @@
 - Map rendering: MapLibre GL JS (BSD)
 - 3D: Three.js (MIT), Physics: Rapier (Apache-2.0)
 
-## What's next: Phase 2
+## What's next: Phase 2 performance validation
 
-Add the Three.js scene synced to MapLibre coordinates using the existing local-meter helpers. Then extract OSM roads and buildings into 3D geometry, with safe fallbacks for missing tags. Keep tile extraction and road processing inside `packages/world`. Phase 2 development does not depend on publishing Phase 1; GitHub Pages setup is a separate release task.
+Run the game on a physical mid-range phone, allow location, and verify sustained 60 FPS plus smooth z14 chunk transitions. The current browser smoke test runs on SwiftShader software rendering, so its low FPS is not representative of phone GPU performance. If the phone misses the target, profile and reduce geometry or draw work before starting Phase 3.

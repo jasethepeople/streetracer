@@ -4,14 +4,16 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#101718" />
-    <meta name="description" content="Drive an arcade car through real OpenStreetMap streets." />
-    <title>OpenStreetRacer — Real Streets, Arcade Driving</title>
+    <meta
+      name="description"
+      content="Drive a physics-based car through real OpenStreetMap streets."
+    />
+    <title>OpenStreetRacer — Real Streets, Real Driving</title>
   </head>
   <body>
     <div id="app">
-      <div id="map" aria-label="Interactive OpenStreetMap"></div>
+      <div id="world" aria-label="3D OpenStreetMap driving world"></div>
       <div id="minimap" aria-hidden="true"></div>
-      <div id="car" aria-hidden="true"><span></span></div>
       <header class="topbar">
         <a class="brand" href="#" aria-label="OpenStreetRacer home"
           ><span class="brand-mark">OSR</span><span>OPENSTREETRACER</span></a
@@ -19,7 +21,7 @@
         <div class="location-card">
           <div class="location-caption">DRIVING IN</div>
           <div id="location-label" class="location-label">Denver, Colorado</div>
-          <div id="status" class="status" aria-live="polite">Loading the map…</div>
+          <div id="status" class="status" aria-live="polite">Starting 3D world…</div>
         </div>
       </header>
       <form id="city-search" class="search-panel" role="search">
@@ -44,8 +46,19 @@
         <div id="street" class="street-name">Finding a street…</div>
       </section>
       <div class="controls-help" aria-hidden="true">
-        <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows · <kbd>Space</kbd> handbrake
+        <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrows · <kbd>Space</kbd> handbrake ·
+        <kbd>C</kbd> camera · <kbd>F3</kbd> debug
       </div>
+      <button
+        id="camera-toggle"
+        class="camera-toggle"
+        type="button"
+        aria-pressed="false"
+        aria-label="Switch to hood camera"
+      >
+        Hood view
+      </button>
+      <div id="debug-overlay" class="debug-overlay" aria-live="polite" hidden></div>
       <div id="joystick" class="joystick" aria-label="Touch driving joystick" role="application">
         <div class="joystick-ring"><div id="joystick-knob" class="joystick-knob"></div></div>
         <span>DRIVE</span>

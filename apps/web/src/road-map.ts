@@ -6,7 +6,7 @@ import {
 } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { lonLatToLocalMeters, nearestPointOnRoad } from '@openstreet-racer/world';
-import type { LonLat, Point2 } from '@openstreet-racer/shared';
+import type { LonLat } from '@openstreet-racer/shared';
 import { OPENFREEMAP_STYLE_URL } from '@openstreet-racer/shared';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
@@ -30,45 +30,29 @@ const DRIVABLE_CLASSES = [
 
 export class GameMap {
   private readonly map: MapLibreMap;
-  private readonly minimap: MapLibreMap;
   private loaded = false;
-  private lastMinimapCamera: { longitude: number; latitude: number; bearing: number } | null = null;
-  private lastMinimapUpdateAt = 0;
+  private lastCamera: { longitude: number; latitude: number; bearing: number } | null = null;
+  private lastUpdateAt = 0;
 
-  constructor(
-    mainContainer: HTMLElement,
-    miniContainer: HTMLElement,
-    onLoad: () => void,
-    onError: (message: string) => void,
-  ) {
+  constructor(container: HTMLElement, onLoad: () => void, onError: (message: string) => void) {
     const options: MapOptions = {
-      container: mainContainer,
+      container,
       style: OPENFREEMAP_STYLE_URL,
       center: [-104.9903, 39.7392],
-      zoom: 16,
+      zoom: 15.1,
       pitch: 0,
       attributionControl: false,
       interactive: false,
       maxZoom: 19,
     };
     this.map = new MapLibreMap(options);
-    this.minimap = new MapLibreMap({
-      ...options,
-      container: miniContainer,
-      zoom: 15.1,
-      attributionControl: false,
-    });
     this.map.once('load', () => {
       this.map.resize();
       this.addRoadQueryLayer();
       this.loaded = true;
       onLoad();
     });
-    this.minimap.once('load', () => this.minimap.resize());
-    window.addEventListener('resize', () => {
-      this.map.resize();
-      this.minimap.resize();
-    });
+    window.addEventListener('resize', () => this.map.resize());
     this.map.on('error', () => onError('Map tiles are having trouble loading.'));
   }
 
@@ -78,50 +62,21 @@ export class GameMap {
 
   follow(location: LonLat, headingDegrees: number): void {
     if (!this.loaded) return;
-    const center: [number, number] = [location.longitude, location.latitude];
-    this.map.jumpTo({ center, bearing: headingDegrees });
     const now = performance.now();
-    const last = this.lastMinimapCamera;
+    const last = this.lastCamera;
     const moved =
       !last ||
       Math.abs(location.longitude - last.longitude) > 0.000015 ||
       Math.abs(location.latitude - last.latitude) > 0.000015;
     const turned = !last || Math.abs(headingDegrees - last.bearing) > 1.5;
-    if (this.minimap.loaded() && now - this.lastMinimapUpdateAt >= 120 && (moved || turned)) {
-      this.minimap.jumpTo({ center, bearing: headingDegrees });
-      this.lastMinimapCamera = {
-        longitude: location.longitude,
-        latitude: location.latitude,
-        bearing: headingDegrees,
-      };
-      this.lastMinimapUpdateAt = now;
-    }
-  }
-
-  roadLinesNear(location: LonLat, origin: LonLat): Point2[][] {
-    if (!this.loaded) return [];
-    const center = this.map.project([location.longitude, location.latitude]);
-    const radius = 92;
-    const features = this.map.queryRenderedFeatures(
-      [
-        [center.x - radius, center.y - radius],
-        [center.x + radius, center.y + radius],
-      ],
-      { layers: [ROAD_LAYER_ID] },
-    );
-    const lines: Point2[][] = [];
-
-    for (const feature of features) {
-      const coordinates = lineCoordinates(feature);
-      for (const line of coordinates) {
-        const local = line
-          .filter((point) => Number.isFinite(point[0]) && Number.isFinite(point[1]))
-          .map(([longitude, latitude]) => lonLatToLocalMeters({ longitude, latitude }, origin));
-        if (local.length > 1) lines.push(local);
-      }
-    }
-
-    return lines;
+    if (now - this.lastUpdateAt < 120 || (!moved && !turned)) return;
+    this.map.jumpTo({ center: [location.longitude, location.latitude], bearing: headingDegrees });
+    this.lastCamera = {
+      longitude: location.longitude,
+      latitude: location.latitude,
+      bearing: headingDegrees,
+    };
+    this.lastUpdateAt = now;
   }
 
   streetNameNear(location: LonLat): string | null {
@@ -157,15 +112,13 @@ export class GameMap {
       Boolean(this.map.getLayer(layer)),
     );
     if (!availableLayers.length) return null;
-    const labelRadius = 110;
     const labelFeatures = this.map.queryRenderedFeatures(
       [
-        [center.x - labelRadius, center.y - labelRadius],
-        [center.x + labelRadius, center.y + labelRadius],
+        [center.x - radius, center.y - radius],
+        [center.x + radius, center.y + radius],
       ],
       { layers: availableLayers },
     );
-
     for (const feature of labelFeatures) {
       const name = streetName(feature);
       if (name) return name;
