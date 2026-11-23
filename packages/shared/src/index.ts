@@ -43,3 +43,4 @@ export interface GameState {
   readonly roadSpeedFactor: number;
   readonly missingRoadSamples: number;
 }
+export * from './protocol';

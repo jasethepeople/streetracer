@@ -6,9 +6,10 @@
   "type": "module",
   "packageManager": "pnpm@10.34.9",
   "scripts": {
-    "dev": "pnpm --filter @openstreet-racer/web dev",
-    "build": "pnpm --filter @openstreet-racer/web build",
-    "preview": "pnpm --filter @openstreet-racer/web preview",
+    "dev": "pnpm --parallel --filter @openstreet-racer/web --filter @openstreet-racer/server dev",
+    "build": "pnpm --parallel --filter @openstreet-racer/web --filter @openstreet-racer/server build",
+    "preview": "pnpm --filter @openstreet-racer/server start",
+    "simulate": "pnpm --filter @openstreet-racer/server simulate",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "vitest run",

@@ -1,0 +1,213 @@
+import {
+  MAX_CHAT_CHARACTERS,
+  MAX_MESSAGE_BYTES,
+  MAX_FORWARD_SPEED_MPS,
+  MAX_HANDLE_CHARACTERS,
+  MAX_HORIZONTAL_VELOCITY_MPS,
+  MAX_REVERSE_SPEED_MPS,
+  MAX_TELEPORT_DISTANCE_METERS,
+  MAX_VERTICAL_VELOCITY_MPS,
+  PROTOCOL_VERSION,
+  type ClientMessage,
+  type NetworkCarState,
+  type PublicPlayerState,
+} from '@openstreet-racer/shared';
+import { localMetersToLonLat, lonLatToLocalMeters } from '@openstreet-racer/world';
+
+export type MessageParseResult =
+  | { readonly ok: true; readonly message: ClientMessage }
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+export function parseClientMessage(text: string): MessageParseResult {
+  if (Buffer.byteLength(text, 'utf8') > MAX_MESSAGE_BYTES) {
+    return failure('MESSAGE_TOO_LARGE', 'Message exceeds the size limit.');
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return failure('INVALID_JSON', 'Message must be valid JSON.');
+  }
+  if (!isRecord(parsed)) return failure('INVALID_MESSAGE', 'Message must be a JSON object.');
+  if (parsed.version !== PROTOCOL_VERSION) {
+    return failure('UNSUPPORTED_VERSION', 'This client uses an unsupported protocol version.');
+  }
+
+  switch (parsed.type) {
+    case 'hello': {
+      if (typeof parsed.handle !== 'string')
+        return failure('INVALID_HANDLE', 'Handle must be text.');
+      const car = parseCarState(parsed.car);
+      if (!car) return failure('INVALID_STATE', 'Initial car state contains invalid fields.');
+      return {
+        ok: true,
+        message: { version: 1, type: 'hello', handle: sanitizeHandle(parsed.handle), car },
+      };
+    }
+    case 'state': {
+      const seq = safeSequence(parsed.seq);
+      const car = parseCarState(parsed.car);
+      if (seq === null || !car)
+        return failure('INVALID_STATE', 'Player state contains invalid fields.');
+      return { ok: true, message: { version: 1, type: 'state', seq, car } };
+    }
+    case 'relocate': {
+      const seq = safeSequence(parsed.seq);
+      const car = parseCarState(parsed.car);
+      if (seq === null || !car)
+        return failure('INVALID_STATE', 'Player state contains invalid fields.');
+      return { ok: true, message: { version: 1, type: 'relocate', seq, car } };
+    }
+    case 'chat': {
+      if (typeof parsed.text !== 'string')
+        return failure('INVALID_CHAT', 'Chat text must be a string.');
+      const text = sanitizeChatText(parsed.text);
+      if (!text) return failure('INVALID_CHAT', 'Chat message cannot be empty.');
+      return { ok: true, message: { version: 1, type: 'chat', text } };
+    }
+    case 'ping': {
+      const clientTimeMs = finiteNumber(parsed.clientTimeMs);
+      if (clientTimeMs === null || clientTimeMs < 0 || clientTimeMs > Number.MAX_SAFE_INTEGER) {
+        return failure('INVALID_PING', 'Ping timestamp is invalid.');
+      }
+      return { ok: true, message: { version: 1, type: 'ping', clientTimeMs } };
+    }
+    default:
+      return failure('UNKNOWN_MESSAGE', 'Message type is not supported.');
+  }
+}
+
+export function sanitizeHandle(value: string): string {
+  return Array.from(
+    value
+      .normalize('NFKC')
+      .replace(/[\p{Cc}\p{Cf}]/gu, '')
+      .replace(/[^\p{L}\p{N} _-]/gu, '')
+      .replace(/\s+/gu, ' ')
+      .trim(),
+  )
+    .slice(0, MAX_HANDLE_CHARACTERS)
+    .join('');
+}
+
+export function sanitizeChatText(value: string): string {
+  return Array.from(
+    value
+      .normalize('NFKC')
+      .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+      .replace(/\s+/gu, ' ')
+      .trim(),
+  )
+    .slice(0, MAX_CHAT_CHARACTERS)
+    .join('');
+}
+
+export function limitTeleportDistance(
+  next: NetworkCarState,
+  previous: NetworkCarState | null,
+  elapsedSeconds: number,
+): NetworkCarState {
+  if (!previous) return next;
+  const displacement = lonLatToLocalMeters(next.position, previous.position);
+  const distance = Math.hypot(displacement.x, displacement.y);
+  const allowance = Math.min(
+    MAX_TELEPORT_DISTANCE_METERS,
+    MAX_FORWARD_SPEED_MPS * clamp(elapsedSeconds, 0, 2) * 1.5 + 3,
+  );
+  if (distance <= allowance || distance === 0) return next;
+  const ratio = allowance / distance;
+  return {
+    ...next,
+    position: localMetersToLonLat(
+      { x: displacement.x * ratio, y: displacement.y * ratio },
+      previous.position,
+    ),
+  };
+}
+
+export function publicPlayer(
+  id: string,
+  handle: string,
+  car: NetworkCarState,
+  serverTimeMs: number,
+): PublicPlayerState {
+  return {
+    id,
+    handle,
+    car: {
+      ...car,
+      position: { ...car.position },
+      velocity: { ...car.velocity },
+    },
+    serverTimeMs,
+  };
+}
+
+function parseCarState(value: unknown): NetworkCarState | null {
+  if (!isRecord(value) || !isRecord(value.position) || !isRecord(value.velocity)) return null;
+  const longitude = finiteNumber(value.position.longitude);
+  const latitude = finiteNumber(value.position.latitude);
+  const altitude = finiteNumber(value.altitudeMeters);
+  const east = finiteNumber(value.velocity.eastMetersPerSecond);
+  const north = finiteNumber(value.velocity.northMetersPerSecond);
+  const up = finiteNumber(value.velocity.upMetersPerSecond);
+  const heading = finiteNumber(value.headingRadians);
+  const speed = finiteNumber(value.speedMetersPerSecond);
+  if (
+    longitude === null ||
+    latitude === null ||
+    altitude === null ||
+    east === null ||
+    north === null ||
+    up === null ||
+    heading === null ||
+    speed === null
+  ) {
+    return null;
+  }
+  if (longitude < -180 || longitude > 180 || latitude < -90 || latitude > 90) return null;
+  const velocity = clampVector(east, north, MAX_HORIZONTAL_VELOCITY_MPS);
+  return {
+    position: { longitude, latitude: clamp(latitude, -85.05113, 85.05113) },
+    altitudeMeters: clamp(altitude, -20, 200),
+    velocity: {
+      eastMetersPerSecond: velocity.x,
+      northMetersPerSecond: velocity.y,
+      upMetersPerSecond: clamp(up, -MAX_VERTICAL_VELOCITY_MPS, MAX_VERTICAL_VELOCITY_MPS),
+    },
+    headingRadians: normalizeRadians(heading),
+    speedMetersPerSecond: clamp(speed, -MAX_REVERSE_SPEED_MPS, MAX_FORWARD_SPEED_MPS),
+  };
+}
+
+function clampVector(x: number, y: number, maximum: number): { x: number; y: number } {
+  const length = Math.hypot(x, y);
+  if (length <= maximum || length === 0) return { x, y };
+  const ratio = maximum / length;
+  return { x: x * ratio, y: y * ratio };
+}
+
+function safeSequence(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function normalizeRadians(value: number): number {
+  const fullTurn = Math.PI * 2;
+  return ((value % fullTurn) + fullTurn) % fullTurn;
+}
+
+function clamp(value: number, minimum: number, maximum: number): number {
+  return Math.max(minimum, Math.min(maximum, value));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function failure(code: string, message: string): MessageParseResult {
+  return { ok: false, code, message };
+}

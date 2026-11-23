@@ -1,0 +1,9 @@
+services:
+  openstreet-racer:
+    build: .
+    ports:
+      - '3001:3001'
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3001
+    restart: unless-stopped
