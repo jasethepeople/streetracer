@@ -23,6 +23,13 @@ export const MAX_VERTICAL_VELOCITY_MPS = 12;
 export const MAX_TELEPORT_DISTANCE_METERS = 60;
 export const RELOCATION_WINDOW_MS = 60_000;
 export const RELOCATIONS_PER_WINDOW = 6;
+export const MAX_WORLD_ACTORS = 48;
+export const MAX_WORLD_CONTROLS = 24;
+export const MAX_WORLD_MESSAGE_BYTES = 12_288;
+export const MAX_ROUTE_DISTANCE_METERS = 7_000;
+export const MAX_ROUTE_POINTS = 256;
+export const ROUTE_WINDOW_MS = 60_000;
+export const ROUTES_PER_WINDOW = 2;
 
 export interface NetworkCarState {
   readonly position: Readonly<LonLat>;
@@ -41,6 +48,49 @@ export interface PublicPlayerState {
   readonly handle: string;
   readonly car: NetworkCarState;
   readonly serverTimeMs: number;
+}
+
+export type AmbientActorKind = 'vehicle' | 'pedestrian';
+export type AmbientVehicleClass = 'car' | 'van' | 'bus';
+export type TrafficControlKind = 'traffic-signal' | 'stop-sign';
+export type TrafficControlState = 'red' | 'yellow' | 'green' | 'stop';
+
+export interface AmbientActorState {
+  readonly id: string;
+  readonly kind: AmbientActorKind;
+  readonly vehicleClass?: AmbientVehicleClass;
+  readonly position: Readonly<LonLat>;
+  readonly headingRadians: number;
+  readonly speedMetersPerSecond: number;
+}
+
+export interface TrafficControlSnapshot {
+  readonly id: string;
+  readonly kind: TrafficControlKind;
+  readonly state: TrafficControlState;
+  readonly position: Readonly<LonLat>;
+  readonly changesInMs: number;
+}
+
+export interface WorldSnapshot {
+  readonly status: 'loading' | 'ready' | 'unavailable';
+  readonly actors: readonly AmbientActorState[];
+  readonly controls: readonly TrafficControlSnapshot[];
+  readonly serverTimeMs: number;
+}
+
+export interface RouteResult {
+  readonly requestId: number;
+  readonly ok: true;
+  readonly points: readonly Readonly<LonLat>[];
+  readonly distanceMeters: number;
+  readonly travelTimeSeconds: number;
+}
+
+export interface RouteFailure {
+  readonly requestId: number;
+  readonly ok: false;
+  readonly message: string;
 }
 
 export type ClientMessage =
@@ -63,7 +113,13 @@ export type ClientMessage =
       readonly car: NetworkCarState;
     }
   | { readonly version: 1; readonly type: 'chat'; readonly text: string }
-  | { readonly version: 1; readonly type: 'ping'; readonly clientTimeMs: number };
+  | { readonly version: 1; readonly type: 'ping'; readonly clientTimeMs: number }
+  | {
+      readonly version: 1;
+      readonly type: 'route';
+      readonly requestId: number;
+      readonly destination: Readonly<LonLat>;
+    };
 
 export type ServerMessage =
   | {
@@ -99,6 +155,16 @@ export type ServerMessage =
       readonly type: 'pong';
       readonly clientTimeMs: number;
       readonly serverTimeMs: number;
+    }
+  | {
+      readonly version: 1;
+      readonly type: 'world';
+      readonly snapshot: WorldSnapshot;
+    }
+  | {
+      readonly version: 1;
+      readonly type: 'route-result';
+      readonly result: RouteResult | RouteFailure;
     }
   | {
       readonly version: 1;

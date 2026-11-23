@@ -15,16 +15,24 @@ import {
   MAX_PLAYERS_PER_CELL,
   MAX_RELAYED_PLAYERS,
   MAX_STATE_MESSAGES_PER_SECOND,
+  MAX_WORLD_ACTORS,
+  MAX_WORLD_CONTROLS,
+  MAX_WORLD_MESSAGE_BYTES,
   PROTOCOL_VERSION,
   RELOCATIONS_PER_WINDOW,
   RELOCATION_WINDOW_MS,
+  ROUTE_WINDOW_MS,
+  ROUTES_PER_WINDOW,
   SERVER_BROADCAST_INTERVAL_MS,
   type ClientMessage,
   type NetworkCarState,
   type PublicPlayerState,
   type ServerMessage,
+  type WorldSnapshot,
 } from '@openstreet-racer/shared';
+import { AmbientWorld, type AmbientWorldService } from './ambient-world';
 import { InterestManager } from './interest';
+import { OsmDataSource } from './osm-data';
 import { limitTeleportDistance, parseClientMessage, publicPlayer } from './validation';
 
 const MAX_INVALID_MESSAGES = 3;
@@ -33,6 +41,7 @@ const MAX_GENERAL_MESSAGES_PER_SECOND = 60;
 const IDLE_TIMEOUT_MS = 45_000;
 const KEEPALIVE_INTERVAL_MS = 15_000;
 const DEFAULT_PORT = 3001;
+const AMBIENT_UPDATE_INTERVAL_MS = 500;
 const SERVER_DIRECTORY = fileURLToPath(new URL('.', import.meta.url));
 const DEFAULT_WEB_ROOT = resolve(SERVER_DIRECTORY, '../../web/dist');
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -54,6 +63,7 @@ export interface GameServerOptions {
   readonly webRoot?: string;
   readonly allowedOrigins?: readonly string[];
   readonly now?: () => number;
+  readonly ambientWorld?: AmbientWorldService | null;
 }
 
 interface Session {
@@ -68,7 +78,9 @@ interface Session {
   stateTimes: number[];
   chatTimes: number[];
   relocationTimes: number[];
+  routeTimes: number[];
   messageTimes: number[];
+  lastWorldAt: number;
 }
 
 export function createGameServer(options: GameServerOptions = {}) {
@@ -77,6 +89,10 @@ export function createGameServer(options: GameServerOptions = {}) {
   const port = options.port ?? readPort(process.env.PORT, DEFAULT_PORT);
   const webRoot = resolve(options.webRoot ?? process.env.WEB_ROOT ?? DEFAULT_WEB_ROOT);
   const allowedOrigins = options.allowedOrigins ?? readAllowedOrigins(process.env.ALLOWED_ORIGINS);
+  const ambientWorld =
+    options.ambientWorld === undefined
+      ? new AmbientWorld(new OsmDataSource())
+      : options.ambientWorld;
   const interest = new InterestManager(INTEREST_RADIUS_CELLS, MAX_PLAYERS_PER_CELL);
   const sessions = new Map<string, Session>();
   const socketSessions = new Map<WebSocket, Session>();
@@ -124,7 +140,9 @@ export function createGameServer(options: GameServerOptions = {}) {
       stateTimes: [],
       chatTimes: [],
       relocationTimes: [],
+      routeTimes: [],
       messageTimes: [],
+      lastWorldAt: 0,
     };
     socketSessions.set(socket, session);
     socket.on('message', (data, isBinary) => handleMessage(session, data, isBinary));
@@ -137,8 +155,10 @@ export function createGameServer(options: GameServerOptions = {}) {
 
   const broadcastTimer = setInterval(flushStates, SERVER_BROADCAST_INTERVAL_MS);
   const heartbeatTimer = setInterval(heartbeat, KEEPALIVE_INTERVAL_MS);
+  const ambientTimer = ambientWorld ? setInterval(flushWorld, AMBIENT_UPDATE_INTERVAL_MS) : null;
   broadcastTimer.unref();
   heartbeatTimer.unref();
+  ambientTimer?.unref();
 
   function handleMessage(session: Session, rawData: RawData, isBinary: boolean): void {
     const timestamp = now();
@@ -188,6 +208,9 @@ export function createGameServer(options: GameServerOptions = {}) {
           serverTimeMs: timestamp,
         });
         break;
+      case 'route':
+        requestRoute(session, message, timestamp);
+        break;
     }
   }
 
@@ -223,6 +246,7 @@ export function createGameServer(options: GameServerOptions = {}) {
       const peer = sessions.get(peerId);
       if (peer) sendRoster(peer);
     }
+    void ambientWorld?.prepare(session.car.position).catch(() => undefined);
   }
 
   function updateState(
@@ -370,6 +394,55 @@ export function createGameServer(options: GameServerOptions = {}) {
     }
   }
 
+  function flushWorld(): void {
+    if (!ambientWorld) return;
+    const timestamp = now();
+    for (const session of sessions.values()) {
+      if (timestamp - session.lastWorldAt < AMBIENT_UPDATE_INTERVAL_MS) continue;
+      session.lastWorldAt = timestamp;
+      const snapshot = ambientWorld.getSnapshot(session.car.position, timestamp);
+      sendWorld(session.socket, snapshot);
+    }
+  }
+
+  function requestRoute(
+    session: Session,
+    message: Extract<ClientMessage, { type: 'route' }>,
+    timestamp: number,
+  ): void {
+    if (!takeWindow(session.routeTimes, timestamp, ROUTE_WINDOW_MS, ROUTES_PER_WINDOW)) {
+      sendRouteFailure(session, message.requestId, 'Please wait before requesting another route.');
+      return;
+    }
+    if (!ambientWorld) {
+      sendRouteFailure(session, message.requestId, 'Road data is unavailable right now.');
+      return;
+    }
+    void ambientWorld
+      .findRoute(session.car.position, message.destination)
+      .then((route) => {
+        if (!sessions.has(session.id)) return;
+        send(session.socket, {
+          version: PROTOCOL_VERSION,
+          type: 'route-result',
+          result: { requestId: message.requestId, ok: true, ...route },
+        });
+      })
+      .catch(() => {
+        if (sessions.has(session.id)) {
+          sendRouteFailure(session, message.requestId, 'No drivable route was found in this area.');
+        }
+      });
+  }
+
+  function sendRouteFailure(session: Session, requestId: number, message: string): void {
+    send(session.socket, {
+      version: PROTOCOL_VERSION,
+      type: 'route-result',
+      result: { requestId, ok: false, message },
+    });
+  }
+
   function heartbeat(): void {
     const timestamp = now();
     for (const [socket, session] of socketSessions) {
@@ -484,6 +557,7 @@ export function createGameServer(options: GameServerOptions = {}) {
   async function close(): Promise<void> {
     clearInterval(broadcastTimer);
     clearInterval(heartbeatTimer);
+    if (ambientTimer) clearInterval(ambientTimer);
     for (const client of webSocketServer.clients) client.terminate();
     await new Promise<void>((resolveClose) => {
       webSocketServer.close(() => {
@@ -523,13 +597,46 @@ function takeWindow(
   return true;
 }
 
+function sendWorld(socket: WebSocket, snapshot: WorldSnapshot): void {
+  let actors = snapshot.actors.slice(0, MAX_WORLD_ACTORS);
+  let controls = snapshot.controls.slice(0, MAX_WORLD_CONTROLS);
+  let message: ServerMessage = {
+    version: PROTOCOL_VERSION,
+    type: 'world',
+    snapshot: { ...snapshot, actors, controls },
+  };
+  let payload = JSON.stringify(message);
+  while (Buffer.byteLength(payload) > MAX_WORLD_MESSAGE_BYTES && actors.length > 0) {
+    actors = actors.slice(0, -1);
+    message = { ...message, snapshot: { ...snapshot, actors, controls } };
+    payload = JSON.stringify(message);
+  }
+  while (Buffer.byteLength(payload) > MAX_WORLD_MESSAGE_BYTES && controls.length > 0) {
+    controls = controls.slice(0, -1);
+    message = { ...message, snapshot: { ...snapshot, actors, controls } };
+    payload = JSON.stringify(message);
+  }
+  if (Buffer.byteLength(payload) > MAX_WORLD_MESSAGE_BYTES) {
+    payload = JSON.stringify({
+      version: PROTOCOL_VERSION,
+      type: 'world',
+      snapshot: { ...snapshot, actors: [], controls: [] },
+    } satisfies ServerMessage);
+  }
+  sendSerialized(socket, payload);
+}
+
 function send(socket: WebSocket, message: ServerMessage): void {
+  sendSerialized(socket, JSON.stringify(message));
+}
+
+function sendSerialized(socket: WebSocket, payload: string): void {
   if (socket.readyState !== WebSocket.OPEN) return;
   if (socket.bufferedAmount > MAX_SERVER_BUFFERED_BYTES) {
     socket.terminate();
     return;
   }
-  socket.send(JSON.stringify(message), (error) => {
+  socket.send(payload, (error) => {
     if (error) socket.terminate();
   });
 }

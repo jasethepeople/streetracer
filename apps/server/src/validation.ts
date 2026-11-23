@@ -9,6 +9,7 @@ import {
   MAX_VERTICAL_VELOCITY_MPS,
   PROTOCOL_VERSION,
   type ClientMessage,
+  type LonLat,
   type NetworkCarState,
   type PublicPlayerState,
 } from '@openstreet-racer/shared';
@@ -71,6 +72,14 @@ export function parseClientMessage(text: string): MessageParseResult {
         return failure('INVALID_PING', 'Ping timestamp is invalid.');
       }
       return { ok: true, message: { version: 1, type: 'ping', clientTimeMs } };
+    }
+    case 'route': {
+      const requestId = safeSequence(parsed.requestId);
+      const destination = parseLocation(parsed.destination);
+      if (requestId === null || !destination) {
+        return failure('INVALID_ROUTE', 'Route request is invalid.');
+      }
+      return { ok: true, message: { version: 1, type: 'route', requestId, destination } };
     }
     default:
       return failure('UNKNOWN_MESSAGE', 'Message type is not supported.');
@@ -141,6 +150,23 @@ export function publicPlayer(
     },
     serverTimeMs,
   };
+}
+
+function parseLocation(value: unknown): LonLat | null {
+  if (!isRecord(value)) return null;
+  const longitude = finiteNumber(value.longitude);
+  const latitude = finiteNumber(value.latitude);
+  if (
+    longitude === null ||
+    latitude === null ||
+    longitude < -180 ||
+    longitude > 180 ||
+    latitude < -85.05113 ||
+    latitude > 85.05113
+  ) {
+    return null;
+  }
+  return { longitude, latitude };
 }
 
 function parseCarState(value: unknown): NetworkCarState | null {

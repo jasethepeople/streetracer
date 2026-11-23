@@ -3,9 +3,38 @@ import WebSocket from 'ws';
 import type { NetworkCarState, ServerMessage } from '@openstreet-racer/shared';
 import { localMetersToLonLat } from '@openstreet-racer/world';
 import { createGameServer } from '../src/index';
+import type { AmbientWorldService } from '../src/ambient-world';
 
 const ORIGIN = { longitude: -104.9903, latitude: 39.7392 };
-const server = createGameServer({ host: '127.0.0.1', port: 0, now: () => 10_000 });
+const ambientWorld: AmbientWorldService = {
+  prepare: async () => undefined,
+  getSnapshot: (_location, serverTimeMs = 10_000) => ({
+    status: 'ready',
+    actors: [
+      {
+        id: 'traffic-test',
+        kind: 'vehicle',
+        vehicleClass: 'car',
+        position: ORIGIN,
+        headingRadians: Math.PI / 2,
+        speedMetersPerSecond: 5,
+      },
+    ],
+    controls: [],
+    serverTimeMs,
+  }),
+  findRoute: async (origin, destination) => ({
+    points: [origin, destination],
+    distanceMeters: 100,
+    travelTimeSeconds: 10,
+  }),
+};
+const server = createGameServer({
+  host: '127.0.0.1',
+  port: 0,
+  now: () => 10_000,
+  ambientWorld,
+});
 let serverUrl = '';
 const clients: WebSocket[] = [];
 
@@ -31,6 +60,12 @@ describe('WebSocket game server', () => {
     if (firstRoster.type !== 'roster') return;
     expect(firstRoster.players).toHaveLength(0);
 
+    const firstWorld = await first.waitFor((message) => message.type === 'world');
+    expect(firstWorld.type).toBe('world');
+    if (firstWorld.type !== 'world') return;
+    expect(firstWorld.snapshot.status).toBe('ready');
+    expect(firstWorld.snapshot.actors.map((actor) => actor.id)).toEqual(['traffic-test']);
+
     const second = await connect('Bravo');
     const secondWelcome = await second.waitFor((message) => message.type === 'welcome');
     expect(secondWelcome.type).toBe('welcome');
@@ -38,6 +73,24 @@ describe('WebSocket game server', () => {
     expect(secondRoster.type).toBe('roster');
     if (secondRoster.type !== 'roster' || secondWelcome.type !== 'welcome') return;
     expect(secondRoster.players.map((player) => player.id)).toContain(firstWelcome.playerId);
+
+    const secondWorld = await second.waitFor((message) => message.type === 'world');
+    expect(secondWorld.type).toBe('world');
+    if (secondWorld.type !== 'world') return;
+    expect(secondWorld.snapshot.actors).toEqual(firstWorld.snapshot.actors);
+
+    first.socket.send(
+      JSON.stringify({
+        version: 1,
+        type: 'route',
+        requestId: 1,
+        destination: localMetersToLonLat({ x: 100, y: 0 }, ORIGIN),
+      }),
+    );
+    const route = await first.waitFor((message) => message.type === 'route-result');
+    expect(route.type).toBe('route-result');
+    if (route.type !== 'route-result') return;
+    expect(route.result).toMatchObject({ requestId: 1, ok: true, distanceMeters: 100 });
 
     const firstUpdatedRoster = await first.waitFor(
       (message) =>

@@ -79,6 +79,7 @@ async function runLoadTest(): Promise<void> {
     host: '127.0.0.1',
     port: 0,
     webRoot: '/tmp/openstreet-racer-no-web',
+    ambientWorld: null,
   });
   const cpuStart = process.cpuUsage();
   const startedAt = performance.now();
