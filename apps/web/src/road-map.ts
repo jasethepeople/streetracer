@@ -1,6 +1,7 @@
 import {
   Map as MapLibreMap,
   setWorkerUrl,
+  type GeoJSONSource,
   type MapGeoJSONFeature,
   type MapOptions,
 } from 'maplibre-gl';
@@ -33,6 +34,7 @@ export class GameMap {
   private loaded = false;
   private lastCamera: { longitude: number; latitude: number; bearing: number } | null = null;
   private lastUpdateAt = 0;
+  private routePoints: readonly LonLat[] = [];
 
   constructor(container: HTMLElement, onLoad: () => void, onError: (message: string) => void) {
     const options: MapOptions = {
@@ -49,7 +51,9 @@ export class GameMap {
     this.map.once('load', () => {
       this.map.resize();
       this.addRoadQueryLayer();
+      this.addRouteLayer();
       this.loaded = true;
+      this.syncRouteLayer();
       onLoad();
     });
     window.addEventListener('resize', () => this.map.resize());
@@ -58,6 +62,11 @@ export class GameMap {
 
   isLoaded(): boolean {
     return this.loaded;
+  }
+
+  setRoute(points: readonly LonLat[] | null): void {
+    this.routePoints = points ?? [];
+    this.syncRouteLayer();
   }
 
   follow(location: LonLat, headingDegrees: number): void {
@@ -126,6 +135,30 @@ export class GameMap {
     return null;
   }
 
+  private addRouteLayer(): void {
+    this.map.addSource('osr-route', {
+      type: 'geojson',
+      data: routeFeature(this.routePoints),
+    });
+    this.map.addLayer({
+      id: 'osr-route-line',
+      type: 'line',
+      source: 'osr-route',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#4ce0ac',
+        'line-width': 5,
+        'line-opacity': 0.92,
+      },
+    });
+  }
+
+  private syncRouteLayer(): void {
+    if (!this.loaded) return;
+    const source = this.map.getSource('osr-route') as GeoJSONSource | undefined;
+    source?.setData(routeFeature(this.routePoints));
+  }
+
   private addRoadQueryLayer(): void {
     const labelLayer = STREET_LABEL_LAYERS.find((layer) => Boolean(this.map.getLayer(layer)));
     this.map.addLayer(
@@ -157,4 +190,14 @@ function streetName(feature: MapGeoJSONFeature): string | null {
   const properties = feature.properties;
   const value = properties?.name_en ?? properties?.['name:latin'] ?? properties?.name;
   return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+function routeFeature(points: readonly LonLat[]) {
+  return {
+    type: 'Feature' as const,
+    properties: {},
+    geometry: {
+      type: 'LineString' as const,
+      coordinates: points.map((point) => [point.longitude, point.latitude]),
+    },
+  };
 }

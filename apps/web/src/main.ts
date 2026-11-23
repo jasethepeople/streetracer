@@ -3,6 +3,9 @@ import {
   FALLBACK_LOCATION_LABEL,
   type LonLat,
   type NetworkCarState,
+  type RouteFailure,
+  type RouteResult,
+  type WorldSnapshot,
 } from '@openstreet-racer/shared';
 import {
   FIXED_TIME_STEP_SECONDS,
@@ -15,6 +18,8 @@ import {
 import { localMetersToLonLat } from '@openstreet-racer/world';
 import { InputController, renderHud } from '@openstreet-racer/ui';
 import { searchCity } from './location';
+import { AmbientWorldStore } from './ambient-store';
+import { VehicleAudio } from './vehicle-audio';
 import { GameMap } from './road-map';
 import { MultiplayerClient, defaultMultiplayerUrl, getOrCreateHandle } from './multiplayer-client';
 import { RemotePlayerStore } from './remote-player-store';
@@ -35,6 +40,14 @@ const mapError = element<HTMLDivElement>('map-error');
 const searchMessage = element<HTMLParagraphElement>('search-message');
 const cityForm = element<HTMLFormElement>('city-search');
 const cityQuery = element<HTMLInputElement>('city-query');
+const routeForm = element<HTMLFormElement>('route-form');
+const routeQuery = element<HTMLInputElement>('route-query');
+const routeStatus = element<HTMLElement>('route-status');
+const routeClear = element<HTMLButtonElement>('route-clear');
+const worldStatus = element<HTMLElement>('world-status');
+const audioMute = element<HTMLButtonElement>('audio-mute');
+const masterVolume = element<HTMLInputElement>('master-volume');
+const volumeValue = element<HTMLOutputElement>('volume-value');
 const locationButton = element<HTMLButtonElement>('use-location');
 const debugOverlay = element<HTMLDivElement>('debug-overlay');
 const cameraButton = element<HTMLButtonElement>('camera-toggle');
@@ -66,6 +79,9 @@ let locationRequestInFlight = false;
 let elapsedSeconds = 0;
 let runtime: WorldRuntime | null = null;
 let multiplayer: MultiplayerClient | null = null;
+const ambientWorldStore = new AmbientWorldStore();
+let pendingRouteId: number | null = null;
+let pendingRouteLabel = '';
 const remotePlayerStore = new RemotePlayerStore();
 let frameRequestId = 0;
 const gameMap = new GameMap(
@@ -87,6 +103,19 @@ const gameMap = new GameMap(
   },
 );
 const controls = new InputController(element('joystick'), element('joystick-knob'));
+const vehicleAudio = new VehicleAudio();
+masterVolume.value = String(vehicleAudio.volume);
+updateAudioControls();
+window.addEventListener('pointerdown', () => vehicleAudio.activate(), { once: true });
+window.addEventListener('keydown', () => vehicleAudio.activate(), { once: true });
+masterVolume.addEventListener('input', () => {
+  vehicleAudio.setVolume(Number(masterVolume.value));
+  updateAudioControls();
+});
+audioMute.addEventListener('click', () => {
+  vehicleAudio.toggleMuted();
+  updateAudioControls();
+});
 
 function startAt(location: LonLat, label: string, status: string): void {
   const origin = {
@@ -110,6 +139,13 @@ function startAt(location: LonLat, label: string, status: string): void {
   nextStreetQueryAt = 0;
   accumulator = 0;
   gameMap.follow(origin, 0);
+  ambientWorldStore.clear();
+  worldStatus.textContent = 'Loading real OpenStreetMap roads…';
+  pendingRouteId = null;
+  runtime?.setRoute(null);
+  gameMap.setRoute(null);
+  routeStatus.textContent = 'Enter a place to plan a route.';
+
   multiplayer?.relocate();
 }
 
@@ -168,6 +204,45 @@ cityForm.addEventListener('submit', (event) => {
           'Place search is unavailable. The current location is unchanged.';
       });
   }, 550);
+});
+
+routeForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const query = routeQuery.value.trim();
+  if (query.length < 3) {
+    routeStatus.textContent = 'Enter at least three characters for a destination.';
+    return;
+  }
+  pendingRouteId = null;
+  pendingRouteLabel = '';
+  runtime?.setRoute(null);
+  gameMap.setRoute(null);
+  routeStatus.textContent = 'Looking up destination…';
+  void searchCity(query)
+    .then((place) => {
+      if (!place) {
+        routeStatus.textContent = 'No matching destination found.';
+        return;
+      }
+      const requestId = multiplayer?.requestRoute(place.location);
+      if (requestId === null || requestId === undefined) {
+        routeStatus.textContent = 'Connect to the game server to plan a route.';
+        return;
+      }
+      pendingRouteId = requestId;
+      pendingRouteLabel = place.label.split(',').slice(0, 2).join(', ');
+      routeStatus.textContent = `Finding a road route to ${pendingRouteLabel}…`;
+    })
+    .catch(() => {
+      routeStatus.textContent = 'Place search is unavailable. Try again shortly.';
+    });
+});
+
+routeClear.addEventListener('click', () => {
+  pendingRouteId = null;
+  runtime?.setRoute(null);
+  gameMap.setRoute(null);
+  routeStatus.textContent = 'Route cleared.';
 });
 
 locationButton.addEventListener('click', requestLocation);
@@ -233,9 +308,19 @@ function connectMultiplayer(): void {
       updateNearbyCount();
       if (!remotePlayerStore.size && !chatLog.querySelector('.chat-line')) setChatEmpty();
     },
+    onWorld: (snapshot, receivedAt) => {
+      ambientWorldStore.push(snapshot, receivedAt);
+      worldStatus.textContent = describeWorld(snapshot);
+    },
+    onRoute: handleRouteResult,
     onChat: (message) => appendChatLine(message.handle, message.text),
     onStatus: (message) => {
       networkStatus.textContent = message;
+      if (/offline|failed|connecting/iu.test(message)) {
+        ambientWorldStore.clear();
+        runtime?.setWorldSnapshot(ambientWorldStore.sample());
+        worldStatus.textContent = 'World traffic sync paused.';
+      }
     },
   });
 }
@@ -254,6 +339,32 @@ function networkCarState(): NetworkCarState {
     headingRadians: car.headingRadians,
     speedMetersPerSecond: car.speedMetersPerSecond,
   };
+}
+
+function handleRouteResult(result: RouteResult | RouteFailure): void {
+  if (result.requestId !== pendingRouteId) return;
+  pendingRouteId = null;
+  if (!result.ok) {
+    routeStatus.textContent = result.message;
+    return;
+  }
+  runtime?.setRoute(result.points);
+  gameMap.setRoute(result.points);
+  const distance =
+    result.distanceMeters < 1_000
+      ? `${Math.round(result.distanceMeters)} m`
+      : `${(result.distanceMeters / 1_000).toFixed(1)} km`;
+  const minutes = Math.max(1, Math.round(result.travelTimeSeconds / 60));
+  routeStatus.textContent = `${pendingRouteLabel}: ${distance} · about ${minutes} min`;
+}
+
+function describeWorld(snapshot: WorldSnapshot): string {
+  if (snapshot.status === 'loading') return 'Loading real OpenStreetMap roads…';
+  if (snapshot.status === 'unavailable') return 'OpenStreetMap data unavailable — retrying';
+  const cars = snapshot.actors.filter((actor) => actor.kind === 'vehicle').length;
+  const pedestrians = snapshot.actors.length - cars;
+  const signals = snapshot.controls.filter((control) => control.kind === 'traffic-signal').length;
+  return `${cars} traffic · ${pedestrians} pedestrians · ${signals} signals`;
 }
 
 function appendChatLine(handle: string, text: string): void {
@@ -280,6 +391,16 @@ function setChatEmpty(): void {
 
 function updateNearbyCount(): void {
   nearbyCount.textContent = String(remotePlayerStore.size);
+}
+
+function updateAudioControls(): void {
+  const isMuted = vehicleAudio.muted;
+  audioMute.textContent = isMuted ? 'Unmute' : 'Mute';
+  audioMute.setAttribute('aria-label', isMuted ? 'Unmute sound' : 'Mute sound');
+  audioMute.setAttribute('aria-pressed', String(isMuted));
+  masterVolume.value = String(vehicleAudio.volume);
+  volumeValue.value = `${Math.round(vehicleAudio.volume * 100)}%`;
+  volumeValue.textContent = volumeValue.value;
 }
 
 async function initializeWorld(): Promise<void> {
@@ -310,10 +431,11 @@ function frame(now: number): void {
   const delta = clamp((now - lastFrameAt) / 1_000, 0, MAX_FRAME_DELTA_SECONDS);
   lastFrameAt = now;
   elapsedSeconds += delta;
+  const frameInput = controls.read();
   if (runtime) {
     accumulator = Math.min(accumulator + delta, MAX_FRAME_DELTA_SECONDS);
     while (accumulator >= FIXED_TIME_STEP_SECONDS) {
-      const car = runtime.step(controls.read(), FIXED_TIME_STEP_SECONDS);
+      const car = runtime.step(frameInput, FIXED_TIME_STEP_SECONDS);
       publishPlayerCar(car);
       const current = readGameState();
       if (Math.hypot(car.position.x, car.position.y) >= FLOATING_ORIGIN_REBASE_METERS) {
@@ -330,6 +452,7 @@ function frame(now: number): void {
   const current = readGameState();
   const player = current.cars[0];
   const location = localMetersToLonLat(player.position, current.origin);
+  vehicleAudio.update(player, frameInput);
   if (gameMap.isLoaded()) {
     if (now >= nextStreetQueryAt) {
       streetName = gameMap.streetNameNear(location);
@@ -342,7 +465,8 @@ function frame(now: number): void {
     nextChunkUpdateAt = now + CHUNK_UPDATE_INTERVAL_MS;
   }
 
-  runtime?.render(current, elapsedSeconds, delta, remotePlayerStore.sample(performance.now()));
+  runtime?.setWorldSnapshot(ambientWorldStore.sample(now));
+  runtime?.render(current, elapsedSeconds, delta, remotePlayerStore.sample(now));
   renderHud(hudElements, {
     speedMetersPerSecond: player.speedMetersPerSecond,
     streetName,
@@ -359,6 +483,7 @@ window.addEventListener('beforeunload', () => {
   cancelAnimationFrame(frameRequestId);
   controls.destroy();
   multiplayer?.dispose();
+  vehicleAudio.destroy();
   runtime?.dispose();
 });
 

@@ -2,9 +2,13 @@ import {
   CLIENT_STATE_INTERVAL_MS,
   MAX_CHAT_CHARACTERS,
   PROTOCOL_VERSION,
+  type LonLat,
   type NetworkCarState,
   type PublicPlayerState,
+  type RouteFailure,
+  type RouteResult,
   type ServerMessage,
+  type WorldSnapshot,
 } from '@openstreet-racer/shared';
 
 export interface MultiplayerClientCallbacks {
@@ -13,6 +17,8 @@ export interface MultiplayerClientCallbacks {
   readonly onPlayerState: (player: PublicPlayerState, receivedAt: number) => void;
   readonly onPlayerLeft: (playerId: string) => void;
   readonly onChat: (message: Extract<ServerMessage, { type: 'chat' }>) => void;
+  readonly onWorld: (snapshot: WorldSnapshot, receivedAt: number) => void;
+  readonly onRoute: (result: RouteResult | RouteFailure) => void;
   readonly onStatus: (message: string) => void;
 }
 
@@ -26,6 +32,7 @@ export class MultiplayerClient {
   private reconnectTimer = 0;
   private reconnectAttempt = 0;
   private sequence = 0;
+  private routeSequence = 1;
   private handle = '';
   private joined = false;
   private disposed = false;
@@ -44,6 +51,13 @@ export class MultiplayerClient {
     const message = text.normalize('NFKC').trim();
     if (!message || Array.from(message).length > MAX_CHAT_CHARACTERS || !this.joined) return false;
     return this.send({ version: PROTOCOL_VERSION, type: 'chat', text: message });
+  }
+
+  requestRoute(destination: LonLat): number | null {
+    if (!this.joined) return null;
+    const requestId = this.routeSequence++;
+    const sent = this.send({ version: PROTOCOL_VERSION, type: 'route', requestId, destination });
+    return sent ? requestId : null;
   }
 
   relocate(): void {
@@ -134,6 +148,12 @@ export class MultiplayerClient {
         break;
       case 'chat':
         this.callbacks.onChat(message);
+        break;
+      case 'world':
+        this.callbacks.onWorld(message.snapshot, receivedAt);
+        break;
+      case 'route-result':
+        this.callbacks.onRoute(message.result);
         break;
       case 'pong':
         break;

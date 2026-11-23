@@ -1,4 +1,11 @@
-import type { CarState, GameState, LonLat, PlayerInput, Point2 } from '@openstreet-racer/shared';
+import type {
+  CarState,
+  GameState,
+  LonLat,
+  PlayerInput,
+  Point2,
+  WorldSnapshot,
+} from '@openstreet-racer/shared';
 import {
   nearestRoadSpawn,
   lonLatToLocalMeters,
@@ -16,6 +23,7 @@ export class WorldRuntime {
   private origin: LonLat;
   private playerMoved = false;
   private spawnAligned = false;
+  private worldSnapshot: WorldSnapshot | null = null;
 
   private constructor(
     private readonly renderer: WorldRenderer,
@@ -64,6 +72,13 @@ export class WorldRuntime {
   snapshot(): CarState {
     return this.vehicle.snapshot();
   }
+  setWorldSnapshot(snapshot: WorldSnapshot): void {
+    this.worldSnapshot = snapshot;
+  }
+
+  setRoute(points: readonly LonLat[] | null): void {
+    this.renderer.setRoute(points);
+  }
 
   updateChunks(location: LonLat): void {
     this.chunks.update(location);
@@ -76,6 +91,8 @@ export class WorldRuntime {
     this.chunks.reset();
     this.vehicle.reset(origin);
     this.renderer.reset(origin);
+    this.worldSnapshot = null;
+    this.renderer.setRoute(null);
     this.updateChunks(origin);
     return this.vehicle.snapshot();
   }
@@ -94,6 +111,7 @@ export class WorldRuntime {
   ): void {
     const stats = this.chunks.getStats();
     this.renderer.setStreamStats(stats, this.vehicle.chunkCount);
+    this.renderer.updateAmbientWorld(this.worldSnapshot, state.origin);
     this.renderer.render(state, elapsedSeconds, deltaSeconds, remotePlayers);
   }
 
