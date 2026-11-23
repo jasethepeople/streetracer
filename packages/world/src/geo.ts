@@ -21,6 +21,17 @@ export function localMetersToLonLat(point: Point2, origin: LonLat): LonLat {
   };
 }
 
+export function haversineMeters(first: LonLat, second: LonLat): number {
+  const latitudeDelta = toRadians(second.latitude - first.latitude);
+  const longitudeDelta = toRadians(normalizeLongitudeDelta(second.longitude - first.longitude));
+  const firstLatitude = toRadians(first.latitude);
+  const secondLatitude = toRadians(second.latitude);
+  const haversine =
+    Math.sin(latitudeDelta / 2) ** 2 +
+    Math.cos(firstLatitude) * Math.cos(secondLatitude) * Math.sin(longitudeDelta / 2) ** 2;
+  return 2 * EARTH_RADIUS_METERS * Math.asin(Math.sqrt(Math.min(1, haversine)));
+}
+
 export function normalizeRadians(angle: number): number {
   const fullTurn = 2 * Math.PI;
   return ((angle % fullTurn) + fullTurn) % fullTurn;
