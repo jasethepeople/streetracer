@@ -22,6 +22,7 @@ COPY --from=build --chown=node:node /app/package.json ./package.json
 COPY --from=build --chown=node:node /app/runtime-deps/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/apps/server/dist ./apps/server/dist
 COPY --from=build --chown=node:node /app/apps/web/dist ./apps/web/dist
+RUN mkdir -p /app/.cache/openstreet-racer/osm && chown -R node:node /app/.cache
 USER node
 EXPOSE 3001
 CMD ["node", "apps/server/dist/index.js"]

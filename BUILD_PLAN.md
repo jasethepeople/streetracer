@@ -106,12 +106,18 @@
 
 ### Phase 3: Living world
 
-- [ ] Build a road graph from OSM (nodes, edges, one-way, speed limits)
-- [ ] AI traffic cars following the graph, obeying lanes and basic intersections
-- [ ] Pedestrians on sidewalks/footways
-- [ ] Traffic lights at OSM-tagged signals
-- [ ] GPS route to a destination (Valhalla/OSRM or own A*)
-- [ ] Sound: engine, tires, ambient (CC0 assets)
+- [x] Build a road graph from OSM (nodes, edges, one-way, speed limits)
+- [x] AI traffic cars following the graph, obeying lanes and basic intersections
+- [x] Pedestrians on sidewalks/footways
+- [x] Traffic lights at OSM-tagged signals
+- [x] GPS route to a destination (own A* on the OSM road graph)
+- [x] Procedural engine, tire, and ambient audio; master volume and mute controls
+
+**Status:** The server builds cached OSM road graphs, simulates seeded traffic, pedestrians, and signal cycles per z14 cell, and broadcasts bounded snapshots. Clients interpolate nearby traffic, show controls, and can request/map A* routes. Live Denver data, routing, and two-browser multiplayer/chat were smoke-tested. Physical-phone performance is still unverified.
+
+**Plan adjustment:** The original checklist called for CC0 sound assets. This implementation synthesizes engine, tire, and wind audio in the browser instead, so it needs no external audio files or asset-license changes.
+
+**Plan alignment:** The request called this Phase 4; the checked-in plan places road graphs, traffic, pedestrians, signals, and routing in Phase 3. I kept the existing numbering so Phase 4 remains the distinct missions/economy/save-progress game loop.
 
 ### Phase 4: Game loop
 
@@ -125,10 +131,11 @@
 - [x] Node `ws` server owns room membership, z14-cell interest, and bounded canonical player-state relays
 - [x] Nearby players appear as interpolated 3D cars; text chat is rate-limited and length-limited
 - [x] Anonymous handles for the MVP; accounts and OAuth remain deferred
+- [x] Server-simulated traffic, pedestrians, and traffic controls are shared by nearby players in bounded snapshots
 - [ ] **Player-made content layer:** missions, ramps, props, races placed at real coordinates, stored in PostGIS, reviewed by votes/moderation
 - [ ] Federation idea: anyone can run their own server for their region, and a public directory links them
 
-**Status:** Two browser tabs (one at phone-sized emulation) joined the same area, exchanged moving car states and chat; the 20-client simulation passed. A physical-phone test and public deployment are still outstanding. Plain `ws` was selected over Colyseus because this MVP only needs custom cell interest and validation; the versioned JSON protocol is documented separately for a future Rust implementation.
+**Status:** Automated server tests confirm nearby clients receive the same ambient-world snapshot and route results; the 20-client player relay simulation passes. A physical-phone test and public deployment are still outstanding. Plain `ws` was selected over Colyseus because this MVP only needs custom cell interest and validation; the versioned JSON protocol is documented separately for a future Rust implementation.
 
 ### Phase 6: Community and modding
 
@@ -168,6 +175,6 @@
 - Map rendering: MapLibre GL JS (BSD)
 - 3D: Three.js (MIT), Physics: Rapier (Apache-2.0)
 
-## What's next: physical-device and deployment checks
+## What's next: Phase 4 missions and device validation
 
-Try the 3D game and two-player session on a real phone over Wi-Fi, then verify sustained 60 FPS and smooth z14 chunk transitions. The current browser uses SwiftShader software rendering, so it cannot validate phone GPU performance. Before inviting public players, deploy behind HTTPS/WSS and set `ALLOWED_ORIGINS`.
+Build delivery/race/taxi missions on the existing OSM routes. Then test the 3D game and shared traffic on a real phone over Wi-Fi and verify sustained 60 FPS and smooth z14 transitions; the available browser uses SwiftShader and cannot validate phone GPU performance. Before public play, use a production-grade OSM data source, deploy behind HTTPS/WSS, and set `ALLOWED_ORIGINS`.

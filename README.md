@@ -1,6 +1,6 @@
 # OpenStreetRacer
 
-A free, open-source browser driving game on real OpenStreetMap streets. The Phase 2 prototype renders a Three.js world from z14 OpenFreeMap vector tiles, streams real roads and buildings around the player, and drives a Rapier-simulated car with building collisions. The earlier MapLibre view remains as a minimap. No GTA assets, names, sounds, or code are used.
+OpenStreetRacer is a free, open-source browser driving game on real OpenStreetMap streets. The current prototype renders a Three.js world from z14 OpenFreeMap vector tiles, streams roads and buildings around a Rapier-simulated car, and runs deterministic OSM traffic, pedestrians, and traffic signals on the multiplayer server. Players can request short A* routes to real destinations. The MapLibre view remains as a minimap. No GTA assets, names, sounds, or code are used.
 
 ## Run locally
 
@@ -11,7 +11,7 @@ pnpm install
 pnpm dev
 ```
 
-Open the local URL Vite prints. The game starts in Denver as a fallback and asks for browser location; allow it to start near you, or search for a city. It uses OpenFreeMap's public z14 vector tiles and needs no API keys. Nominatim city lookup runs only after an explicit search submission, is debounced, cached in a bounded in-memory map, and rate-limited to at most one request per second.
+Open the local URL Vite prints. The game starts in Denver as a fallback and asks for browser location; allow it to start near you, or search for a city. When multiplayer connects, the server fetches nearby OSM road and signal data; the first area can take several seconds, then it is cached locally for six hours. The speed card shows live traffic, pedestrian, and signal counts. Search for a destination in **Route to a place** to draw a route on the 3D view and minimap. OpenFreeMap tiles and the public map services need no API keys. Nominatim city lookup runs only after an explicit search submission, is debounced, cached in a bounded in-memory map, and rate-limited to at most one request per second.
 
 Controls:
 
@@ -22,20 +22,21 @@ Controls:
 - **Space** handbrake
 - **C** toggle chase / hood camera
 - **F3** show/hide FPS, draw-call, triangle, and chunk counters
+- **Sound** starts after the first click/tap or key press; use the speed-card volume slider and **Mute** button.
 - On touchscreens, use the on-screen joystick and camera button.
 
 ## Multiplayer
 
-`pnpm dev` starts the web client and Node WebSocket server together. Nearby anonymous players appear as interpolated 3D cars; the server groups players by nearby z14 cells, validates and bounds state updates, and relays text chat. Chat is limited to 160 Unicode characters and 3 messages per 10 seconds. Nearby players receive your anonymous handle and live position; no accounts or location history are stored. The server does not yet simulate vehicle physics, so movement is not cheat-proof.
+`pnpm dev` starts the web client and Node WebSocket server together. Nearby anonymous players appear as interpolated 3D cars; the server groups players by nearby z14 cells, validates and bounds state updates, and relays text chat. It also simulates traffic, pedestrians, and traffic-signal phases deterministically from OSM road graphs, then sends small shared-world snapshots twice per second so nearby players see the same scene. Route requests use the server's already-loaded A* road graph. Chat is limited to 160 Unicode characters and 3 messages per 10 seconds. Nearby players receive your anonymous handle and live position; no accounts or location history are stored. Player vehicle physics are not yet authoritative, so movement is not cheat-proof.
 
 Test the relay with 20 simulated clients using `pnpm simulate`. For a single production process, run `pnpm build` then `pnpm preview`; Docker Compose is also available. See `docs/PROTOCOL.md` and `docs/DEPLOYMENT.md` for message semantics and deployment details.
 
-The map includes visible `© OpenStreetMap contributors` attribution. OpenFreeMap also supplies the style's own attribution. The browser controls its User-Agent; the search request uses the page origin as its Referer. Nominatim's public service is for low-volume use, so the app uses explicit form submissions rather than autocomplete and keeps a bounded in-memory result cache.
+The map includes visible `© OpenStreetMap contributors` attribution. OpenFreeMap also supplies the style's own attribution. The browser controls its User-Agent; the search request uses the page origin as its Referer. Nominatim's public service is for low-volume use, so the app uses explicit form submissions rather than autocomplete and keeps a bounded in-memory result cache. The server selects a regional public Overpass mirror for OSM road data and rate-limits/caches its requests. Set `OSM_CONTACT_EMAIL` to identify the server's User-Agent, or `OSM_OVERPASS_URL` to use a specific compatible endpoint. Public mirrors are best-effort; use a self-hosted or contracted data service for a public production game.
 
 ## Workspace
 
 - `apps/web` — Vite app, Three.js renderer, z14 OpenFreeMap tile loader, geometry worker, chunk streaming, WebSocket client/chat, and MapLibre minimap.
-- `apps/server` — Node `ws` service for region interest, bounded player-state relays, and nearby chat; the shared JSON protocol can be reimplemented independently.
+- `apps/server` — Node `ws` service for nearby-player interest, bounded player/chat relays, cached OSM road graphs, deterministic ambient-world simulation, and route requests; the versioned JSON protocol can be reimplemented independently.
 - `packages/game` — plain-data game state and fixed 60 Hz simulation boundary.
 - `packages/vehicle` — Rapier raycast-vehicle physics plus the deterministic Phase 1 vehicle stepper.
 - `packages/world` — Web Mercator tile math, local coordinates, road ribbons, lane markings, land/building meshes, and road-aligned spawning.
