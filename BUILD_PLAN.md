@@ -18,21 +18,21 @@
 
 ## 2. Tech Stack (proposed)
 
-| Layer                                  | Choice                                                                    | Why                                                          |
-| -------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| Language                               | TypeScript                                                                | One language client and server, huge contributor pool        |
-| Build                                  | Vite + pnpm                                                               | Fast, simple                                                 |
-| Map / data                             | **OpenStreetMap** data via vector tiles                                   | Free, global, open                                           |
-| Tile source (dev)                      | OpenFreeMap or Protomaps (PMTiles)                                        | Free OSM vector tiles, no API key                            |
-| Tile source (prod)                     | Self-hosted PMTiles on any static host                                    | No dependency on someone else's server                       |
-| 2D map view (Phase 1)                  | MapLibre GL JS                                                            | Open-source fork of Mapbox GL, no token                      |
-| 3D view (Phase 2+)                     | Three.js                                                                  | Mature, huge community                                       |
-| Physics                                | Rapier (WASM)                                                             | Fast, open, good vehicle support                             |
-| Road graph / routing (AI traffic, GPS) | Valhalla or OSRM (server) or own graph from OSM                           | Open routing engines                                         |
-| Multiplayer (Phase 5)                  | Colyseus or plain WebSockets + Node                                       | Authoritative server, room per map cell                      |
-| Persistence                            | SQLite → Postgres + PostGIS                                               | Player-made content tied to coordinates                      |
-| License (code)                         | **AGPL-3.0** (keeps forks open) or MIT (max freedom). Pick one on day one | Fits the anti-corporate goal; AGPL stops closed hosted forks |
-| License (assets)                       | CC0 / CC-BY only                                                          | Keep the whole repo clean                                    |
+| Layer                                  | Choice                                          | Why                                                              |
+| -------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------------- |
+| Language                               | TypeScript                                      | One language client and server, huge contributor pool            |
+| Build                                  | Vite + pnpm                                     | Fast, simple                                                     |
+| Map / data                             | **OpenStreetMap** data via vector tiles         | Free, global, open                                               |
+| Tile source (current)                  | OpenFreeMap public z14 vector tiles             | No API key; provides the live Phase 2 map                        |
+| Tile source (future offline/self-host) | Self-hosted PMTiles on any static host          | Avoid dependency on a public tile service                        |
+| 2D map view (Phase 1)                  | MapLibre GL JS                                  | Open-source fork of Mapbox GL, no token                          |
+| 3D view (Phase 2+)                     | Three.js                                        | Mature, huge community                                           |
+| Physics                                | Rapier (WASM)                                   | Fast, open, good vehicle support                                 |
+| Road graph / routing (AI traffic, GPS) | Valhalla or OSRM (server) or own graph from OSM | Open routing engines                                             |
+| Multiplayer (Phase 5)                  | Node `ws` with a versioned JSON protocol        | Custom z14 interest management; portable to a future Rust server |
+| Persistence                            | SQLite → Postgres + PostGIS                     | Player-made content tied to coordinates                          |
+| License (code)                         | **AGPL-3.0-or-later**                           | Already selected; keeps hosted forks open                        |
+| License (assets)                       | CC0 / CC-BY only                                | Keep the whole repo clean                                        |
 
 **Data license warning:** OSM data is **ODbL**. You must credit "© OpenStreetMap contributors" in the UI, and if you publish a derived database (like cached road graphs), it must stay ODbL. Game code can still be MIT or AGPL.
 
@@ -43,7 +43,7 @@
 ```
 /apps
   /web          Browser client (Vite + TS)
-  /server       Multiplayer + persistence (Phase 5)
+  /server       Node WebSocket multiplayer service (Phase 5 MVP)
 /packages
   /game         Plain-data game state + fixed-step simulation
   /world        OSM tile fetch, road/building extraction, chunking
@@ -122,11 +122,13 @@
 
 ### Phase 5: Multiplayer and "everyone's game"
 
-- [ ] Authoritative Node server, one room per tile cell cluster
-- [ ] See other players driving in the same area, voice/text chat optional
-- [ ] Accounts (optional, OAuth) or anonymous handles
+- [x] Node `ws` server owns room membership, z14-cell interest, and bounded canonical player-state relays
+- [x] Nearby players appear as interpolated 3D cars; text chat is rate-limited and length-limited
+- [x] Anonymous handles for the MVP; accounts and OAuth remain deferred
 - [ ] **Player-made content layer:** missions, ramps, props, races placed at real coordinates, stored in PostGIS, reviewed by votes/moderation
 - [ ] Federation idea: anyone can run their own server for their region, and a public directory links them
+
+**Status:** Two browser tabs (one at phone-sized emulation) joined the same area, exchanged moving car states and chat; the 20-client simulation passed. A physical-phone test and public deployment are still outstanding. Plain `ws` was selected over Colyseus because this MVP only needs custom cell interest and validation; the versioned JSON protocol is documented separately for a future Rust implementation.
 
 ### Phase 6: Community and modding
 
@@ -138,15 +140,15 @@
 
 ## 5. Key Technical Risks
 
-| Risk                                                    | Mitigation                                                                       |
-| ------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| OSM data is messy or missing (no heights, odd geometry) | Defaults and procedural fallbacks; never assume tags exist                       |
-| Tile servers rate-limit or disappear                    | Use PMTiles on static hosting; document self-hosting                             |
-| Mobile performance                                      | Strict chunk budget, LODs, instancing, test on a mid-range phone every milestone |
-| Coordinate precision at world scale                     | Use a local origin that re-centers (floating origin)                             |
-| Multiplayer cheating / abuse                            | Server authoritative physics for important state, reporting, rate limits         |
-| Moderation of player-made content                       | Start with reports + admin tools; keep content opt-in per region                 |
-| Scope creep                                             | Ship each phase before starting the next                                         |
+| Risk                                                    | Mitigation                                                                                                                             |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| OSM data is messy or missing (no heights, odd geometry) | Defaults and procedural fallbacks; never assume tags exist                                                                             |
+| Tile servers rate-limit or disappear                    | Use PMTiles on static hosting; document self-hosting                                                                                   |
+| Mobile performance                                      | Strict chunk budget, LODs, instancing, test on a mid-range phone every milestone                                                       |
+| Coordinate precision at world scale                     | Use a local origin that re-centers (floating origin)                                                                                   |
+| Multiplayer cheating / abuse                            | Validate and bound relayed state, rate-limit chat/updates, cap rooms/connections; add server physics only if competitive modes need it |
+| Moderation of player-made content                       | Start with reports + admin tools; keep content opt-in per region                                                                       |
+| Scope creep                                             | Ship each phase before starting the next                                                                                               |
 
 ---
 
@@ -166,6 +168,6 @@
 - Map rendering: MapLibre GL JS (BSD)
 - 3D: Three.js (MIT), Physics: Rapier (Apache-2.0)
 
-## What's next: Phase 2 performance validation
+## What's next: physical-device and deployment checks
 
-Run the game on a physical mid-range phone, allow location, and verify sustained 60 FPS plus smooth z14 chunk transitions. The current browser smoke test runs on SwiftShader software rendering, so its low FPS is not representative of phone GPU performance. If the phone misses the target, profile and reduce geometry or draw work before starting Phase 3.
+Try the 3D game and two-player session on a real phone over Wi-Fi, then verify sustained 60 FPS and smooth z14 chunk transitions. The current browser uses SwiftShader software rendering, so it cannot validate phone GPU performance. Before inviting public players, deploy behind HTTPS/WSS and set `ALLOWED_ORIGINS`.

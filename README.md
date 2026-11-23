@@ -24,16 +24,25 @@ Controls:
 - **F3** show/hide FPS, draw-call, triangle, and chunk counters
 - On touchscreens, use the on-screen joystick and camera button.
 
+## Multiplayer
+
+`pnpm dev` starts the web client and Node WebSocket server together. Nearby anonymous players appear as interpolated 3D cars; the server groups players by nearby z14 cells, validates and bounds state updates, and relays text chat. Chat is limited to 160 Unicode characters and 3 messages per 10 seconds. Nearby players receive your anonymous handle and live position; no accounts or location history are stored. The server does not yet simulate vehicle physics, so movement is not cheat-proof.
+
+Test the relay with 20 simulated clients using `pnpm simulate`. For a single production process, run `pnpm build` then `pnpm preview`; Docker Compose is also available. See `docs/PROTOCOL.md` and `docs/DEPLOYMENT.md` for message semantics and deployment details.
+
 The map includes visible `© OpenStreetMap contributors` attribution. OpenFreeMap also supplies the style's own attribution. The browser controls its User-Agent; the search request uses the page origin as its Referer. Nominatim's public service is for low-volume use, so the app uses explicit form submissions rather than autocomplete and keeps a bounded in-memory result cache.
 
 ## Workspace
 
-- `apps/web` — Vite app, Three.js renderer, z14 OpenFreeMap tile loader, geometry worker, chunk streaming, and MapLibre minimap.
+- `apps/web` — Vite app, Three.js renderer, z14 OpenFreeMap tile loader, geometry worker, chunk streaming, WebSocket client/chat, and MapLibre minimap.
+- `apps/server` — Node `ws` service for region interest, bounded player-state relays, and nearby chat; the shared JSON protocol can be reimplemented independently.
 - `packages/game` — plain-data game state and fixed 60 Hz simulation boundary.
 - `packages/vehicle` — Rapier raycast-vehicle physics plus the deterministic Phase 1 vehicle stepper.
 - `packages/world` — Web Mercator tile math, local coordinates, road ribbons, lane markings, land/building meshes, and road-aligned spawning.
 - `packages/ui` — read-only HUD rendering and keyboard/touch input sampling.
-- `packages/shared` — shared input, state, and map data types/constants.
+- `packages/shared` — shared input/state/map data types, protocol messages, and network limits.
+
+`pnpm simulate` runs 20 local clients for five seconds. For local play from a phone, keep the phone and computer on the same Wi-Fi and open the Vite network URL printed by `pnpm dev`; only the Vite port needs to be reachable because it proxies WebSocket traffic to the loopback-only server.
 
 Useful commands:
 
@@ -43,6 +52,7 @@ pnpm typecheck
 pnpm test
 pnpm build
 pnpm preview
+pnpm simulate
 ```
 
 ## GitHub Pages

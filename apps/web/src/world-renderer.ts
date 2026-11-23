@@ -3,10 +3,17 @@ import type { GameState, LonLat } from '@openstreet-racer/shared';
 import type { ChunkGeometry, TileCell } from '@openstreet-racer/world';
 import { lonLatToLocalMeters } from '@openstreet-racer/world';
 import type { ChunkSink } from './chunk-streamer';
+import type { RemotePlayerRenderState } from './remote-player-store';
 
 interface RenderChunk {
   cell: TileCell;
   group: THREE.Group;
+}
+
+interface RemoteCarView {
+  readonly group: THREE.Group;
+  readonly label: HTMLDivElement;
+  handle: string;
 }
 
 export interface StreamStats {
@@ -16,6 +23,9 @@ export interface StreamStats {
 }
 
 const MAX_PIXEL_RATIO = 1.25;
+const MAX_REMOTE_CARS = 48;
+const REMOTE_CAR_DRAW_DISTANCE_METERS = 4_500;
+const REMOTE_LABEL_DISTANCE_METERS = 1_800;
 const COLORS = {
   skyDay: new THREE.Color('#94c9e3'),
   skyNight: new THREE.Color('#091322'),
@@ -54,6 +64,18 @@ export class WorldRenderer implements ChunkSink {
   private readonly world = new THREE.Group();
   private readonly car = new THREE.Group();
   private readonly carWheels: THREE.Group[] = [];
+  private readonly remoteCars = new Map<string, RemoteCarView>();
+  private readonly remoteGroup = new THREE.Group();
+  private readonly remoteBodyGeometry = new THREE.BoxGeometry(1.8, 0.52, 3.6);
+  private readonly remoteCabinGeometry = new THREE.BoxGeometry(1.35, 0.62, 1.7);
+  private readonly remoteBodyMaterial = new THREE.MeshStandardMaterial({
+    color: '#ef8354',
+    roughness: 0.45,
+  });
+  private readonly remoteCabinMaterial = new THREE.MeshStandardMaterial({
+    color: '#243d51',
+    roughness: 0.25,
+  });
   private readonly ambientLight = new THREE.HemisphereLight('#d7efff', '#333626', 1.1);
   private readonly sun = new THREE.DirectionalLight('#fff0c5', 2.2);
   private readonly currentSky = COLORS.skyNight.clone();
@@ -72,6 +94,7 @@ export class WorldRenderer implements ChunkSink {
 
   constructor(
     private readonly container: HTMLElement,
+    private readonly playerLabelLayer: HTMLElement,
     debugOverlay: HTMLElement,
   ) {
     this.debugOverlay = debugOverlay;
@@ -90,7 +113,7 @@ export class WorldRenderer implements ChunkSink {
     );
     this.renderer.domElement.setAttribute('role', 'img');
     container.replaceChildren(this.renderer.domElement);
-    this.scene.add(this.world, this.ambientLight, this.sun, this.sun.target);
+    this.scene.add(this.world, this.remoteGroup, this.ambientLight, this.sun, this.sun.target);
     this.scene.fog = new THREE.Fog(COLORS.skyDay, 900, 2_650);
     this.sun.position.set(-250, 600, -350);
     this.createCar();
@@ -144,7 +167,12 @@ export class WorldRenderer implements ChunkSink {
     this.chunks.delete(key);
   }
 
-  render(state: Readonly<GameState>, elapsedSeconds: number, deltaSeconds: number): void {
+  render(
+    state: Readonly<GameState>,
+    elapsedSeconds: number,
+    deltaSeconds: number,
+    remotePlayers: readonly RemotePlayerRenderState[] = [],
+  ): void {
     const player = state.cars[0];
     const target = new THREE.Vector3(player.position.x, player.altitudeMeters, -player.position.y);
     this.car.position.copy(target);
@@ -163,6 +191,7 @@ export class WorldRenderer implements ChunkSink {
     this.lastCameraPosition.lerp(cameraTarget, blend);
     this.camera.position.copy(this.lastCameraPosition);
     this.camera.lookAt(lookAtTarget);
+    this.updateRemotePlayers(remotePlayers, state);
     this.updateDayNight(elapsedSeconds, target);
     this.renderer.render(this.scene, this.camera);
     this.updateDebugOverlay();
@@ -187,6 +216,11 @@ export class WorldRenderer implements ChunkSink {
   dispose(): void {
     this.resizeObserver?.disconnect();
     for (const key of [...this.chunks.keys()]) this.removeChunk(key);
+    for (const id of [...this.remoteCars.keys()]) this.removeRemoteCar(id);
+    this.remoteBodyGeometry.dispose();
+    this.remoteCabinGeometry.dispose();
+    this.remoteBodyMaterial.dispose();
+    this.remoteCabinMaterial.dispose();
     this.renderer.dispose();
     for (const material of [
       COLORS.ground,
@@ -270,6 +304,85 @@ export class WorldRenderer implements ChunkSink {
       this.carWheels.push(wheel);
       this.car.add(wheel);
     }
+  }
+
+  private updateRemotePlayers(
+    players: readonly RemotePlayerRenderState[],
+    state: Readonly<GameState>,
+  ): void {
+    const localPosition = state.cars[0].position;
+    const candidates = players
+      .map((player) => {
+        const position = lonLatToLocalMeters(player.car.position, state.origin);
+        const distance = Math.hypot(position.x - localPosition.x, position.y - localPosition.y);
+        return { player, position, distance };
+      })
+      .filter((candidate) => candidate.distance <= REMOTE_CAR_DRAW_DISTANCE_METERS)
+      .sort((left, right) => left.distance - right.distance)
+      .slice(0, MAX_REMOTE_CARS);
+    const visibleIds = new Set(candidates.map(({ player }) => player.id));
+
+    for (const { player, position, distance } of candidates) {
+      let view = this.remoteCars.get(player.id);
+      if (!view) {
+        view = this.createRemoteCar(player.id, player.handle);
+        this.remoteCars.set(player.id, view);
+      }
+      view.handle = player.handle;
+      view.label.textContent = player.handle;
+      view.label.setAttribute('aria-label', `Nearby driver ${player.handle}`);
+      view.group.position.set(position.x, player.car.altitudeMeters, -position.y);
+      view.group.rotation.y = Math.PI - player.car.headingRadians;
+      view.group.visible = distance <= REMOTE_CAR_DRAW_DISTANCE_METERS;
+      view.label.hidden = distance > REMOTE_LABEL_DISTANCE_METERS;
+      if (view.label.hidden) continue;
+
+      const labelPosition = new THREE.Vector3(
+        position.x,
+        player.car.altitudeMeters + 2.5,
+        -position.y,
+      ).project(this.camera);
+      const onScreen =
+        labelPosition.z >= -1 &&
+        labelPosition.z <= 1 &&
+        Math.abs(labelPosition.x) <= 1.05 &&
+        Math.abs(labelPosition.y) <= 1.05;
+      view.label.hidden = !onScreen;
+      if (onScreen) {
+        view.label.style.left = `${((labelPosition.x + 1) * 0.5 * this.container.clientWidth).toFixed(1)}px`;
+        view.label.style.top = `${((1 - labelPosition.y) * 0.5 * this.container.clientHeight).toFixed(1)}px`;
+      }
+    }
+
+    for (const id of this.remoteCars.keys()) {
+      if (!visibleIds.has(id)) this.removeRemoteCar(id);
+    }
+  }
+
+  private createRemoteCar(id: string, handle: string): RemoteCarView {
+    const group = new THREE.Group();
+    const body = new THREE.Mesh(this.remoteBodyGeometry, this.remoteBodyMaterial);
+    body.position.y = 0.02;
+    const cabin = new THREE.Mesh(this.remoteCabinGeometry, this.remoteCabinMaterial);
+    cabin.position.set(0, 0.5, -0.05);
+    group.add(body, cabin);
+    this.remoteGroup.add(group);
+
+    const label = document.createElement('div');
+    label.className = 'player-label';
+    label.dataset.playerId = id;
+    label.textContent = handle;
+    label.setAttribute('aria-label', `Nearby driver ${handle}`);
+    this.playerLabelLayer.append(label);
+    return { group, label, handle };
+  }
+
+  private removeRemoteCar(id: string): void {
+    const view = this.remoteCars.get(id);
+    if (!view) return;
+    this.remoteGroup.remove(view.group);
+    view.label.remove();
+    this.remoteCars.delete(id);
   }
 
   private updateWheels(wheels: GameState['cars'][number]['wheels']): void {

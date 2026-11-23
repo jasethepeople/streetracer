@@ -9,6 +9,7 @@ import type { WorldFeature } from '@openstreet-racer/world';
 import type { RapierVehicle } from '@openstreet-racer/vehicle/rapier';
 import { ChunkStreamer } from './chunk-streamer';
 import type { WorldRenderer } from './world-renderer';
+import type { RemotePlayerRenderState } from './remote-player-store';
 
 export class WorldRuntime {
   private readonly chunks: ChunkStreamer;
@@ -30,6 +31,7 @@ export class WorldRuntime {
 
   static async create(
     worldElement: HTMLElement,
+    playerLabelLayer: HTMLElement,
     debugOverlay: HTMLElement,
     origin: LonLat,
     onStatus: (message: string) => void,
@@ -41,7 +43,7 @@ export class WorldRuntime {
         import('@openstreet-racer/vehicle/rapier'),
         import('./world-renderer'),
       ]);
-      renderer = new WorldRenderer(worldElement, debugOverlay);
+      renderer = new WorldRenderer(worldElement, playerLabelLayer, debugOverlay);
       vehicle = await RapierVehicle.create(origin);
       const runtime = new WorldRuntime(renderer, vehicle, origin, onStatus);
       return runtime;
@@ -84,10 +86,15 @@ export class WorldRuntime {
     this.renderer.shiftOrigin(shift, nextOrigin);
   }
 
-  render(state: Readonly<GameState>, elapsedSeconds: number, deltaSeconds: number): void {
+  render(
+    state: Readonly<GameState>,
+    elapsedSeconds: number,
+    deltaSeconds: number,
+    remotePlayers: readonly RemotePlayerRenderState[] = [],
+  ): void {
     const stats = this.chunks.getStats();
     this.renderer.setStreamStats(stats, this.vehicle.chunkCount);
-    this.renderer.render(state, elapsedSeconds, deltaSeconds);
+    this.renderer.render(state, elapsedSeconds, deltaSeconds, remotePlayers);
   }
 
   private alignSpawnToCenterRoad(

@@ -1,4 +1,9 @@
-import { FALLBACK_LOCATION, FALLBACK_LOCATION_LABEL, type LonLat } from '@openstreet-racer/shared';
+import {
+  FALLBACK_LOCATION,
+  FALLBACK_LOCATION_LABEL,
+  type LonLat,
+  type NetworkCarState,
+} from '@openstreet-racer/shared';
 import {
   FIXED_TIME_STEP_SECONDS,
   FLOATING_ORIGIN_REBASE_METERS,
@@ -11,6 +16,8 @@ import { localMetersToLonLat } from '@openstreet-racer/world';
 import { InputController, renderHud } from '@openstreet-racer/ui';
 import { searchCity } from './location';
 import { GameMap } from './road-map';
+import { MultiplayerClient, defaultMultiplayerUrl, getOrCreateHandle } from './multiplayer-client';
+import { RemotePlayerStore } from './remote-player-store';
 import type { WorldRuntime } from './world-runtime';
 import './styles.css';
 
@@ -31,6 +38,15 @@ const cityQuery = element<HTMLInputElement>('city-query');
 const locationButton = element<HTMLButtonElement>('use-location');
 const debugOverlay = element<HTMLDivElement>('debug-overlay');
 const cameraButton = element<HTMLButtonElement>('camera-toggle');
+const playerLabelLayer = element<HTMLDivElement>('player-labels');
+const chatToggle = element<HTMLButtonElement>('chat-toggle');
+const nearbyCount = element<HTMLElement>('nearby-count');
+const chatPanel = element<HTMLElement>('chat-panel');
+const chatClose = element<HTMLButtonElement>('chat-close');
+const chatLog = element<HTMLDivElement>('chat-log');
+const chatForm = element<HTMLFormElement>('chat-form');
+const chatInput = element<HTMLInputElement>('chat-input');
+const networkStatus = element<HTMLElement>('network-status');
 const hudElements = {
   speed: element<HTMLElement>('speed'),
   street: element<HTMLElement>('street'),
@@ -49,6 +65,8 @@ let searchTimer = 0;
 let locationRequestInFlight = false;
 let elapsedSeconds = 0;
 let runtime: WorldRuntime | null = null;
+let multiplayer: MultiplayerClient | null = null;
+const remotePlayerStore = new RemotePlayerStore();
 let frameRequestId = 0;
 const gameMap = new GameMap(
   element('minimap'),
@@ -92,6 +110,7 @@ function startAt(location: LonLat, label: string, status: string): void {
   nextStreetQueryAt = 0;
   accumulator = 0;
   gameMap.follow(origin, 0);
+  multiplayer?.relocate();
 }
 
 function requestLocation(): void {
@@ -180,11 +199,95 @@ function toggleCameraMode(): void {
   cameraButton.setAttribute('aria-label', `Switch to ${hood ? 'chase' : 'hood'} camera`);
 }
 
+chatToggle.addEventListener('click', () => {
+  chatPanel.hidden = !chatPanel.hidden;
+  chatToggle.setAttribute('aria-expanded', String(!chatPanel.hidden));
+  if (!chatPanel.hidden) chatInput.focus();
+});
+
+chatClose.addEventListener('click', () => {
+  chatPanel.hidden = true;
+  chatToggle.setAttribute('aria-expanded', 'false');
+});
+
+chatForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!multiplayer?.sendChat(chatInput.value)) {
+    networkStatus.textContent = 'Connect to nearby drivers before chatting.';
+    return;
+  }
+  chatInput.value = '';
+});
+
+function connectMultiplayer(): void {
+  multiplayer = new MultiplayerClient(defaultMultiplayerUrl(), getOrCreateHandle(), {
+    getCar: networkCarState,
+    onRoster: (players, receivedAt) => {
+      remotePlayerStore.setRoster(players, receivedAt);
+      updateNearbyCount();
+      if (!chatLog.children.length) setChatEmpty();
+    },
+    onPlayerState: (player, receivedAt) => remotePlayerStore.push(player, receivedAt),
+    onPlayerLeft: (playerId) => {
+      remotePlayerStore.remove(playerId);
+      updateNearbyCount();
+      if (!remotePlayerStore.size && !chatLog.querySelector('.chat-line')) setChatEmpty();
+    },
+    onChat: (message) => appendChatLine(message.handle, message.text),
+    onStatus: (message) => {
+      networkStatus.textContent = message;
+    },
+  });
+}
+
+function networkCarState(): NetworkCarState {
+  const state = readGameState();
+  const car = state.cars[0];
+  return {
+    position: localMetersToLonLat(car.position, state.origin),
+    altitudeMeters: car.altitudeMeters,
+    velocity: {
+      eastMetersPerSecond: car.velocity.x,
+      northMetersPerSecond: car.velocity.y,
+      upMetersPerSecond: car.verticalVelocityMetersPerSecond,
+    },
+    headingRadians: car.headingRadians,
+    speedMetersPerSecond: car.speedMetersPerSecond,
+  };
+}
+
+function appendChatLine(handle: string, text: string): void {
+  chatLog.querySelector('.chat-empty')?.remove();
+  const line = document.createElement('div');
+  line.className = 'chat-line';
+  const name = document.createElement('strong');
+  name.textContent = handle;
+  const message = document.createElement('span');
+  message.textContent = ` ${text}`;
+  line.append(name, message);
+  chatLog.append(line);
+  while (chatLog.children.length > 20) chatLog.firstElementChild?.remove();
+  chatLog.scrollTop = chatLog.scrollHeight;
+}
+
+function setChatEmpty(): void {
+  if (chatLog.children.length) return;
+  const empty = document.createElement('div');
+  empty.className = 'chat-empty';
+  empty.textContent = 'No nearby drivers yet.';
+  chatLog.append(empty);
+}
+
+function updateNearbyCount(): void {
+  nearbyCount.textContent = String(remotePlayerStore.size);
+}
+
 async function initializeWorld(): Promise<void> {
   try {
     const { WorldRuntime } = await import('./world-runtime');
     runtime = await WorldRuntime.create(
       element('world'),
+      playerLabelLayer,
       debugOverlay,
       readGameState().origin,
       (message) => {
@@ -193,6 +296,8 @@ async function initializeWorld(): Promise<void> {
     );
     publishPlayerCar(runtime.reset(readGameState().origin));
     statusMessage = 'Physics ready — streaming nearby streets';
+    connectMultiplayer();
+    setChatEmpty();
   } catch (error) {
     statusMessage = '3D world could not start in this browser';
     mapError.textContent =
@@ -237,7 +342,7 @@ function frame(now: number): void {
     nextChunkUpdateAt = now + CHUNK_UPDATE_INTERVAL_MS;
   }
 
-  runtime?.render(current, elapsedSeconds, delta);
+  runtime?.render(current, elapsedSeconds, delta, remotePlayerStore.sample(performance.now()));
   renderHud(hudElements, {
     speedMetersPerSecond: player.speedMetersPerSecond,
     streetName,
@@ -253,6 +358,7 @@ frameRequestId = requestAnimationFrame(frame);
 window.addEventListener('beforeunload', () => {
   cancelAnimationFrame(frameRequestId);
   controls.destroy();
+  multiplayer?.dispose();
   runtime?.dispose();
 });
 
