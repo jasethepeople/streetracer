@@ -163,8 +163,14 @@ export class AmbientWorld implements AmbientWorldService {
       throw new Error(`Choose a destination within ${MAX_ROUTE_DISTANCE_METERS / 1000} km.`);
     }
     const cell = tileCellAt(origin, ROOM_TILE_ZOOM);
-    const elements = await this.source.loadRegion(cell, 2);
-    const graph = buildRoadGraph(elements, cell.center, 'vehicle');
+    const cachedCell = this.cells.get(cell.key);
+    const graph =
+      cachedCell?.vehicleGraph ??
+      buildRoadGraph(
+        await this.source.loadRegion(cell, INTEREST_RADIUS_CELLS),
+        cell.center,
+        'vehicle',
+      );
     const start = nearestRoadNode(graph, origin, ROUTE_SNAP_DISTANCE_METERS);
     const end = nearestRoadNode(graph, destination, ROUTE_SNAP_DISTANCE_METERS);
     if (!start || !end) throw new Error('Could not find a nearby drivable road for that route.');
@@ -434,13 +440,25 @@ function actorSnapshot(actor: SimulatedActor): AmbientActorState {
   const directionX = to.position.x - from.position.x;
   const directionY = to.position.y - from.position.y;
   const length = Math.hypot(directionX, directionY) || 1;
+  const laneBlend = actor.edge.oneWay
+    ? 0
+    : Math.min(1, actor.progressMeters / 6, (actor.edge.lengthMeters - actor.progressMeters) / 6);
+  const laneOffset = actor.kind === 'vehicle' ? 1.6 * laneBlend : 0;
   const sidewalkOffset =
     actor.kind === 'pedestrian' && !isPedestrianPath(actor.edge.roadClass)
       ? actor.sidewalkSide * 2.8
       : 0;
   const point = {
-    x: from.position.x + directionX * ratio - (directionY / length) * sidewalkOffset,
-    y: from.position.y + directionY * ratio + (directionX / length) * sidewalkOffset,
+    x:
+      from.position.x +
+      directionX * ratio +
+      (directionY / length) * laneOffset -
+      (directionY / length) * sidewalkOffset,
+    y:
+      from.position.y +
+      directionY * ratio -
+      (directionX / length) * laneOffset +
+      (directionX / length) * sidewalkOffset,
   };
   return {
     id: actor.id,

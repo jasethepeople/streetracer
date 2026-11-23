@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { OsmElement } from '@openstreet-racer/world';
+import { lonLatToLocalMeters, type OsmElement } from '@openstreet-racer/world';
 import { AmbientWorld, trafficSignalAt } from '../src/ambient-world';
 
 const origin = { longitude: -104.9903, latitude: 39.7392 };
@@ -39,11 +39,34 @@ describe('deterministic ambient world', () => {
     expect(firstSnapshot.actors.length).toBeLessThanOrEqual(48);
   });
 
-  it('builds drivable routes from the same cached OSM graph', async () => {
-    const world = createWorld();
+  it('keeps opposing traffic on opposite sides of a two-way road', async () => {
+    const laneElements: readonly OsmElement[] = [
+      { type: 'node', id: 101, lon: -104.9913, lat: 39.7392 },
+      { type: 'node', id: 102, lon: -104.9893, lat: 39.7392 },
+      { type: 'way', id: 110, nodes: [101, 102], tags: { highway: 'residential' } },
+    ];
+    const world = new AmbientWorld({ loadRegion: vi.fn(async () => laneElements) }, () =>
+      Date.UTC(2026, 2, 11, 12),
+    );
+    await world.prepare(origin);
+    const cars = world
+      .getSnapshot(origin, Date.UTC(2026, 2, 11, 12))
+      .actors.filter((actor) => actor.kind === 'vehicle');
+    const laneSides = cars.map((car) => Math.sign(lonLatToLocalMeters(car.position, origin).y));
+
+    expect(cars).toHaveLength(2);
+    expect(laneSides).toContain(-1);
+    expect(laneSides).toContain(1);
+  });
+
+  it('builds drivable routes from the already loaded OSM graph', async () => {
+    const source = { loadRegion: vi.fn(async () => elements) };
+    const world = new AmbientWorld(source, () => Date.UTC(2026, 2, 11, 12));
     const destination = { longitude: -104.9873, latitude: 39.7392 };
+    await world.prepare(origin);
     const route = await world.findRoute(origin, destination);
 
+    expect(source.loadRegion).toHaveBeenCalledTimes(1);
     expect(route.points.length).toBeGreaterThan(1);
     expect(route.distanceMeters).toBeGreaterThan(200);
     expect(route.travelTimeSeconds).toBeGreaterThan(0);

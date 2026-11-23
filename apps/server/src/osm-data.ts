@@ -3,12 +3,21 @@ import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/p
 import { resolve } from 'node:path';
 import { tileCellAtXY, type TileCell, type OsmElement } from '@openstreet-racer/world';
 
-const DEFAULT_ENDPOINT = 'https://overpass-api.de/api/interpreter';
+const GLOBAL_ENDPOINT = 'https://overpass.private.coffee/api/interpreter';
+const REGIONAL_ENDPOINTS = {
+  northAmerica: 'https://ovp.dresel.systems/api-na/interpreter',
+  centralAmerica: 'https://ovp.dresel.systems/api-ca/interpreter',
+  southAmerica: 'https://ovp.dresel.systems/api-sa/interpreter',
+  europe: 'https://ovp.dresel.systems/api/interpreter',
+  africa: 'https://ovp.dresel.systems/api-af/interpreter',
+  asia: 'https://ovp.dresel.systems/api-as/interpreter',
+  oceania: 'https://ovp.dresel.systems/api-oc/interpreter',
+} as const;
 const DEFAULT_TTL_MS = 6 * 60 * 60 * 1_000;
 const DEFAULT_MIN_REQUEST_INTERVAL_MS = 1_100;
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 const MAX_ELEMENTS = 160_000;
-const MAX_REGION_RADIUS = 2;
+const MAX_REGION_RADIUS = 1;
 const MAX_QUERY_AREA_KM2 = 150;
 const MAX_QUERY_SIDE_KM = 25;
 const MAX_DISK_ENTRIES = 128;
@@ -49,7 +58,7 @@ export class OsmDataError extends Error {
 }
 
 export class OsmDataSource {
-  private readonly endpoint: string;
+  private readonly endpointOverride: string | undefined;
   private readonly cacheDirectory: string;
   private readonly ttlMs: number;
   private readonly minRequestIntervalMs: number;
@@ -63,7 +72,8 @@ export class OsmDataSource {
   private nextRequestAt = 0;
 
   constructor(options: OsmDataOptions = {}) {
-    this.endpoint = options.endpoint ?? process.env.OSM_OVERPASS_URL ?? DEFAULT_ENDPOINT;
+    const endpoint = options.endpoint ?? process.env.OSM_OVERPASS_URL;
+    this.endpointOverride = endpoint?.trim() || undefined;
     this.cacheDirectory = resolve(
       options.cacheDirectory ?? process.env.OSM_CACHE_DIR ?? '.cache/openstreet-racer/osm',
     );
@@ -92,7 +102,15 @@ export class OsmDataSource {
 
   async loadBounds(bounds: GeoBounds): Promise<readonly OsmElement[]> {
     const safeBounds = validateBounds(bounds);
-    const key = boundsKey(safeBounds);
+    const endpoint =
+      this.endpointOverride ??
+      defaultOverpassEndpoint({
+        longitude: (safeBounds.west + safeBounds.east) / 2,
+        latitude: (safeBounds.south + safeBounds.north) / 2,
+      });
+    const key = createHash('sha256')
+      .update(`${endpoint}:${boundsKey(safeBounds)}`)
+      .digest('hex');
     const memoryHit = this.getMemory(key);
     if (memoryHit) return memoryHit;
     const pending = this.inFlight.get(key);
@@ -103,7 +121,7 @@ export class OsmDataSource {
         this.setMemory(key, diskHit.elements, diskHit.cachedAt);
         return diskHit.elements;
       }
-      const elements = await this.fetchBounds(safeBounds);
+      const elements = await this.fetchBounds(safeBounds, endpoint);
       const entry = { cachedAt: this.now(), elements };
       this.setMemory(key, elements, entry.cachedAt);
       await this.writeDisk(key, entry).catch(() => undefined);
@@ -117,12 +135,12 @@ export class OsmDataSource {
     }
   }
 
-  private async fetchBounds(bounds: GeoBounds): Promise<readonly OsmElement[]> {
+  private async fetchBounds(bounds: GeoBounds, endpoint: string): Promise<readonly OsmElement[]> {
     const query = buildOverpassQuery(bounds);
     let lastError: unknown;
     for (let attempt = 0; attempt <= this.retryCount; attempt += 1) {
       try {
-        const response = await this.queuedFetch(query);
+        const response = await this.queuedFetch(query, endpoint);
         if (!response.ok) {
           const retryable = response.status === 429 || response.status >= 500;
           if (!retryable || attempt === this.retryCount) {
@@ -154,7 +172,7 @@ export class OsmDataSource {
     throw new OsmDataError(`Unable to load OpenStreetMap road data: ${detail}`);
   }
 
-  private async queuedFetch(query: string): Promise<Response> {
+  private async queuedFetch(query: string, endpoint: string): Promise<Response> {
     let release!: () => void;
     const previous = this.requestQueue;
     this.requestQueue = new Promise<void>((resolveQueue) => {
@@ -165,7 +183,7 @@ export class OsmDataSource {
       const waitMs = Math.max(0, this.nextRequestAt - this.now());
       if (waitMs > 0) await wait(waitMs);
       this.nextRequestAt = this.now() + this.minRequestIntervalMs;
-      return await this.fetcher(this.endpoint, {
+      return await this.fetcher(endpoint, {
         method: 'POST',
         headers: {
           'content-type': 'application/x-www-form-urlencoded; charset=UTF-8',
@@ -281,6 +299,28 @@ export function regionBounds(center: TileCell, radius: number): GeoBounds[] {
   return [{ west, south, east, north }];
 }
 
+export function defaultOverpassEndpoint(location: {
+  readonly longitude: number;
+  readonly latitude: number;
+}): string {
+  const { longitude, latitude } = location;
+  if (latitude <= -10 && longitude >= 90) return REGIONAL_ENDPOINTS.oceania;
+  if (latitude >= 5 && latitude < 25 && longitude >= -118 && longitude <= -77) {
+    return REGIONAL_ENDPOINTS.centralAmerica;
+  }
+  if (latitude >= -56 && latitude < 12 && longitude >= -82 && longitude <= -34) {
+    return REGIONAL_ENDPOINTS.southAmerica;
+  }
+  if (latitude >= 15 && longitude >= -170 && longitude <= -50)
+    return REGIONAL_ENDPOINTS.northAmerica;
+  if (latitude >= 35 && longitude >= -25 && longitude <= 45) return REGIONAL_ENDPOINTS.europe;
+  if (latitude >= -36 && latitude < 35 && longitude >= -20 && longitude <= 55) {
+    return REGIONAL_ENDPOINTS.africa;
+  }
+  if (latitude >= -12 && longitude >= 25) return REGIONAL_ENDPOINTS.asia;
+  return GLOBAL_ENDPOINT;
+}
+
 export function buildOverpassQuery(bounds: GeoBounds): string {
   const safe = validateBounds(bounds);
   const bbox = `${safe.south.toFixed(6)},${safe.west.toFixed(6)},${safe.north.toFixed(6)},${safe.east.toFixed(6)}`;
@@ -352,6 +392,11 @@ async function readBoundedText(response: Response, limitBytes: number): Promise<
 }
 
 function parseElements(payload: unknown): readonly OsmElement[] {
+  const remark =
+    payload && typeof payload === 'object' ? (payload as { remark?: unknown }).remark : undefined;
+  if (typeof remark === 'string' && remark.trim()) {
+    throw new OsmDataError(`Overpass reported: ${remark.trim().slice(0, 300)}`);
+  }
   if (
     !payload ||
     typeof payload !== 'object' ||

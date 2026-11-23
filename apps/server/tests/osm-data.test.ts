@@ -3,7 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { tileCellAt } from '@openstreet-racer/world';
-import { buildOverpassQuery, OsmDataError, OsmDataSource, regionBounds } from '../src/osm-data';
+import {
+  buildOverpassQuery,
+  defaultOverpassEndpoint,
+  OsmDataError,
+  OsmDataSource,
+  regionBounds,
+} from '../src/osm-data';
 
 const tempDirectories: string[] = [];
 
@@ -87,6 +93,14 @@ describe('OSM data source', () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
+  it('selects a regional public mirror for common map regions', () => {
+    expect(defaultOverpassEndpoint({ longitude: -104.99, latitude: 39.74 })).toContain('api-na');
+    expect(defaultOverpassEndpoint({ longitude: -3.18, latitude: 55.95 })).toContain(
+      '/api/interpreter',
+    );
+    expect(defaultOverpassEndpoint({ longitude: 151.2, latitude: -33.8 })).toContain('api-oc');
+  });
+
   it('refuses a request with an unsafe bounding box', async () => {
     const source = new OsmDataSource({
       fetcher: vi.fn(),
@@ -95,6 +109,23 @@ describe('OSM data source', () => {
     await expect(
       source.loadBounds({ west: -110, south: 35, east: -100, north: 45 }),
     ).rejects.toMatchObject({ name: 'OsmDataError', statusCode: 413 });
+  });
+
+  it('rejects Overpass memory-limit remarks instead of caching an empty map', async () => {
+    const source = new OsmDataSource({
+      fetcher: vi.fn(
+        async () =>
+          new Response(JSON.stringify({ elements: [], remark: 'runtime error: out of memory' }), {
+            status: 200,
+          }),
+      ),
+      cacheDirectory: await temporaryDirectory(),
+      minRequestIntervalMs: 0,
+      retryCount: 0,
+    });
+    await expect(
+      source.loadBounds({ west: -105.1, south: 39.7, east: -105, north: 39.8 }),
+    ).rejects.toThrow('Overpass reported: runtime error');
   });
 
   it('rejects an oversized response before parsing it', async () => {
