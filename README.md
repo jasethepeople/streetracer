@@ -57,7 +57,7 @@ pnpm simulate
 
 ## GitHub Pages
 
-The repository includes CI, a `main`-branch Pages deploy, and pull-request previews. After creating a GitHub repository and pushing `main`, set **Settings → Pages → Build and deployment → Source** to **Deploy from a branch**, choose `gh-pages` and `/ (root)`. The first deployment is triggered by a push to `main`. Pull-request previews are posted as comments for same-repository PRs; GitHub does not grant write tokens to workflows triggered by fork PRs.
+The repository includes CI, a `main`-branch Pages deploy, and pull-request previews. After creating a GitHub repository and pushing `main`, set **Settings → Pages → Build and deployment → Source** to **Deploy from a branch**, choose `gh-pages` and `/ (root)`. The first deployment is triggered by a push to `main`. Pull-request previews are posted as comments for same-repository PRs; GitHub does not grant write tokens to workflows triggered by fork PRs. GitHub Pages is static hosting: the game runs there, but multiplayer needs a separately hosted WebSocket server. Set `VITE_MULTIPLAYER_URL` to its `wss://` endpoint at build time and allow the Pages origin in `ALLOWED_ORIGINS`; without that, driving works but multiplayer remains disconnected.
 
 ## Map and geocoding services
 

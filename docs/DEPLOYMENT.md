@@ -26,7 +26,7 @@ pnpm build
 pnpm preview
 ```
 
-The server serves the built web app and WebSocket endpoint on the same port (default 3001). Configure `HOST` and `PORT` in the environment if needed. For a browser served from a different origin, set `ALLOWED_ORIGINS` to a comma-separated list of exact origins; leave it unset for same-origin deployment.
+The server serves the built web app and WebSocket endpoint on the same port (default 3001). Configure `HOST` and `PORT` in the environment if needed. For a browser served from a different origin, set `VITE_MULTIPLAYER_URL` at build time to the server's `wss://` endpoint and set `ALLOWED_ORIGINS` to a comma-separated list of exact origins; leave both unset for same-origin deployment.
 
 ## Docker Compose
 
