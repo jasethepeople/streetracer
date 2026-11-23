@@ -20,10 +20,19 @@ export interface PlayerInput {
   readonly handbrake: number;
 }
 
+export interface WheelState {
+  readonly position: Readonly<{ x: number; y: number; z: number }>;
+  readonly rotationRadians: number;
+  readonly steeringRadians: number;
+}
+
 export interface CarState {
   readonly id: string;
   readonly position: Readonly<Point2>;
   readonly velocity: Readonly<Point2>;
+  readonly altitudeMeters: number;
+  readonly verticalVelocityMetersPerSecond: number;
+  readonly wheels: readonly WheelState[];
   readonly headingRadians: number;
   readonly speedMetersPerSecond: number;
 }

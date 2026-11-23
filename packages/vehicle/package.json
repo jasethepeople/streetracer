@@ -7,10 +7,20 @@
     ".": {
       "types": "./src/index.ts",
       "import": "./src/index.ts"
+    },
+    "./physics": {
+      "types": "./src/physics.ts",
+      "import": "./src/physics.ts"
+    },
+    "./rapier": {
+      "types": "./src/rapier-vehicle.ts",
+      "import": "./src/rapier-vehicle.ts"
     }
   },
   "dependencies": {
-    "@openstreet-racer/shared": "workspace:*"
+    "@dimforge/rapier3d-compat": "0.21.0",
+    "@openstreet-racer/shared": "workspace:*",
+    "@openstreet-racer/world": "workspace:*"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json"

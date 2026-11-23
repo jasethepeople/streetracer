@@ -10,7 +10,8 @@
     }
   },
   "dependencies": {
-    "@openstreet-racer/shared": "workspace:*"
+    "@openstreet-racer/shared": "workspace:*",
+    "earcut": "3.2.4"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json"

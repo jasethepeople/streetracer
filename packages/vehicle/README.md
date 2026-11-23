@@ -1,3 +1,3 @@
 # `@openstreet-racer/vehicle`
 
-Deterministic arcade vehicle stepper. The UI samples keyboard and touch controls into normalized `PlayerInput` objects; the game package applies them during fixed 60 Hz simulation steps.
+Keeps two vehicle implementations: the deterministic Phase 1 stepper and the Phase 2 Rapier raycast car. `RapierVehicle.step` consumes normalized `PlayerInput` at a fixed 60 Hz, returns plain-data car and wheel snapshots, and uses streamed building meshes as solid colliders. The package has no UI dependency.

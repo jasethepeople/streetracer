@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { constrainToRoad, nearestPointOnRoad, speedFactorForDistance } from './roads';
+import {
+  constrainToRoad,
+  nearestPointOnRoad,
+  nearestRoadSpawn,
+  speedFactorForDistance,
+} from './roads';
 
 const eastWestRoad = [
   [
@@ -14,6 +19,13 @@ describe('road geometry', () => {
     expect(nearest?.point.x).toBeCloseTo(12);
     expect(nearest?.point.y).toBe(0);
     expect(nearest?.distanceMeters).toBe(3);
+  });
+
+  it('selects a nearby road-aligned spawn and chooses the direction closest to the preferred heading', () => {
+    const spawn = nearestRoadSpawn({ x: 0, y: 8 }, eastWestRoad, 0);
+    expect(spawn?.point).toEqual({ x: 0, y: 0 });
+    expect(spawn?.distanceMeters).toBe(8);
+    expect(spawn?.headingRadians).toBeCloseTo(Math.PI / 2);
   });
 
   it('soft-snaps a nearby car toward the road centerline', () => {

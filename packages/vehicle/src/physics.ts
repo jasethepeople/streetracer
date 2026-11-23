@@ -8,6 +8,14 @@ export function createVehicleState(id = 'player'): VehicleState {
     id,
     position: { x: 0, y: 0 },
     velocity: { x: 0, y: 0 },
+    altitudeMeters: 0.86,
+    verticalVelocityMetersPerSecond: 0,
+    wheels: [
+      { position: { x: -0.82, y: -0.4, z: 1.2 }, rotationRadians: 0, steeringRadians: 0 },
+      { position: { x: 0.82, y: -0.4, z: 1.2 }, rotationRadians: 0, steeringRadians: 0 },
+      { position: { x: -0.82, y: -0.4, z: -1.2 }, rotationRadians: 0, steeringRadians: 0 },
+      { position: { x: 0.82, y: -0.4, z: -1.2 }, rotationRadians: 0, steeringRadians: 0 },
+    ],
     headingRadians: 0,
     speedMetersPerSecond: 0,
   };
@@ -57,6 +65,9 @@ export function stepVehicle(
       y: state.position.y + velocity.y * delta,
     },
     velocity,
+    altitudeMeters: state.altitudeMeters,
+    verticalVelocityMetersPerSecond: state.verticalVelocityMetersPerSecond,
+    wheels: state.wheels,
     headingRadians,
     speedMetersPerSecond: speed,
   };

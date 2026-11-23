@@ -6,10 +6,11 @@ import {
   type PlayerInput,
   type Point2,
 } from '@openstreet-racer/shared';
-import { constrainToRoad } from '@openstreet-racer/world';
-import { createVehicleState, stepVehicle } from '@openstreet-racer/vehicle';
+import { constrainToRoad, lonLatToLocalMeters } from '@openstreet-racer/world';
+import { createVehicleState, stepVehicle } from '@openstreet-racer/vehicle/physics';
 
 export const FIXED_TIME_STEP_SECONDS = 1 / 60;
+export const FLOATING_ORIGIN_REBASE_METERS = 1_200;
 const EMPTY_INPUT: PlayerInput = { steer: 0, throttle: 0, brake: 0, handbrake: 0 };
 
 let gameState = createGameState(FALLBACK_LOCATION);
@@ -24,6 +25,26 @@ export function getPlayerCar(state: Readonly<GameState>): CarState {
 
 export function resetGameState(origin: LonLat): void {
   gameState = createGameState(origin);
+}
+
+export function publishPlayerCar(car: CarState): void {
+  gameState = {
+    ...gameState,
+    cars: [copyCar(car), ...gameState.cars.slice(1)],
+  };
+}
+
+export function rebaseGameState(origin: LonLat): Point2 {
+  const shift = lonLatToLocalMeters(origin, gameState.origin);
+  gameState = {
+    ...gameState,
+    origin: { longitude: origin.longitude, latitude: origin.latitude },
+    cars: gameState.cars.map((car) => ({
+      ...car,
+      position: { x: car.position.x - shift.x, y: car.position.y - shift.y },
+    })) as [CarState, ...CarState[]],
+  };
+  return shift;
 }
 
 export function updateRoadLines(lines: readonly (readonly Point2[])[]): void {
@@ -74,6 +95,15 @@ export function simulateGameStep(input: PlayerInput = EMPTY_INPUT): void {
   gameState = {
     ...gameState,
     cars: [updatedPlayer, ...gameState.cars.slice(1)],
+  };
+}
+
+function copyCar(car: CarState): CarState {
+  return {
+    ...car,
+    position: { ...car.position },
+    velocity: { ...car.velocity },
+    wheels: car.wheels.map((wheel) => ({ ...wheel, position: { ...wheel.position } })),
   };
 }
 

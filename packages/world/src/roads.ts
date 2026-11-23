@@ -1,4 +1,5 @@
 import type { Point2 } from '@openstreet-racer/shared';
+import { normalizeRadians } from './geo';
 
 export interface NearestRoadPoint {
   point: Point2;
@@ -52,6 +53,65 @@ export function nearestPointOnRoad(
         },
         nearest,
       );
+    }
+  }
+
+  return nearest;
+}
+
+export interface RoadSpawnPoint extends NearestRoadPoint {
+  headingRadians: number;
+}
+
+export function nearestRoadSpawn(
+  position: Point2,
+  lines: readonly (readonly Point2[])[],
+  preferredHeading = 0,
+  maximumDistanceMeters = Number.POSITIVE_INFINITY,
+): RoadSpawnPoint | null {
+  let nearest: RoadSpawnPoint | null = null;
+  const preferred = normalizeRadians(preferredHeading);
+
+  for (const line of lines) {
+    if (line.length === 1) {
+      const point = line[0];
+      if (!point) continue;
+      const candidate = { ...point };
+      const distanceMeters = Math.hypot(position.x - point.x, position.y - point.y);
+      if (distanceMeters > maximumDistanceMeters) continue;
+      if (!nearest || distanceMeters < nearest.distanceMeters) {
+        nearest = { point: candidate, distanceMeters, headingRadians: preferred };
+      }
+    }
+
+    for (let index = 1; index < line.length; index += 1) {
+      const start = line[index - 1];
+      const end = line[index];
+      if (!start || !end) continue;
+      const segmentX = end.x - start.x;
+      const segmentY = end.y - start.y;
+      const segmentLengthSquared = segmentX * segmentX + segmentY * segmentY;
+      if (segmentLengthSquared === 0) continue;
+      const fraction = clamp(
+        ((position.x - start.x) * segmentX + (position.y - start.y) * segmentY) /
+          segmentLengthSquared,
+        0,
+        1,
+      );
+      const point = {
+        x: start.x + fraction * segmentX,
+        y: start.y + fraction * segmentY,
+      };
+      const distanceMeters = Math.hypot(position.x - point.x, position.y - point.y);
+      if (distanceMeters > maximumDistanceMeters) continue;
+      if (nearest && distanceMeters >= nearest.distanceMeters) continue;
+      const forward = normalizeRadians(Math.atan2(segmentX, segmentY));
+      const reverse = normalizeRadians(forward + Math.PI);
+      const headingRadians =
+        angleDifference(forward, preferred) <= angleDifference(reverse, preferred)
+          ? forward
+          : reverse;
+      nearest = { point, distanceMeters, headingRadians };
     }
   }
 
@@ -121,6 +181,11 @@ function chooseNearest(
   return current && current.distanceMeters <= distanceMeters
     ? current
     : { point: candidate, distanceMeters };
+}
+
+function angleDifference(first: number, second: number): number {
+  const difference = Math.abs(normalizeRadians(first) - normalizeRadians(second));
+  return Math.min(difference, 2 * Math.PI - difference);
 }
 
 function clamp(value: number, minimum: number, maximum: number): number {
