@@ -32,6 +32,8 @@ describe('compileModScript', () => {
     expect(run('elapsed')).toBe(95);
     expect(run('missions')).toBe(7);
     expect(run('place-category')).toBe('shop');
+    expect(run('(distance)')).toBe(1_500);
+    expect(run('(place-category)')).toBe('shop');
   });
 
   it('evaluates conditionals and boolean forms', () => {

@@ -58,6 +58,7 @@ const GETTERS: ReadonlySet<string> = new Set([
   'place-category',
 ]);
 
+const ZERO_ARGUMENTS: readonly [number, number] = [0, 0];
 const SYMBOL_NAMES: ReadonlySet<string> = new Set([
   ...GETTERS,
   'if',
@@ -190,7 +191,7 @@ function validateNode(node: Node, depth: number): void {
   const head = node.elements[0];
   if (head === undefined) throw new ModScriptError('Empty list is not allowed.');
   if (head.kind !== 'symbol') throw new ModScriptError('Lists must start with a known form.');
-  const arity = ARITY[head.name];
+  const arity = ARITY[head.name] ?? (GETTERS.has(head.name) ? ZERO_ARGUMENTS : undefined);
   if (arity === undefined) throw new ModScriptError(`Unknown form '${head.name}'.`);
   const [minimum, maximum] = arity;
   const count = node.elements.length - 1;
@@ -244,6 +245,7 @@ function evaluate(node: Node, context: ModScriptContext, state: EvalState, depth
   const head = node.elements[0]!;
   if (head.kind !== 'symbol') throw new ModScriptError('Lists must start with a form name.');
   const name = head.name;
+  if (GETTERS.has(name) && node.elements.length === 1) return readGetter(name, context);
   switch (name) {
     case 'if': {
       const condition = evaluate(node.elements[1]!, context, state, depth + 1);
