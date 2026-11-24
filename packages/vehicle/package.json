@@ -12,6 +12,10 @@
       "types": "./src/physics.ts",
       "import": "./src/physics.ts"
     },
+    "./catalog": {
+      "types": "./src/catalog.ts",
+      "import": "./src/catalog.ts"
+    },
     "./rapier": {
       "types": "./src/rapier-vehicle.ts",
       "import": "./src/rapier-vehicle.ts"

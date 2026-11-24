@@ -63,4 +63,16 @@ describe('Rapier raycast vehicle', () => {
     expect(pose.speedMetersPerSecond).toBeLessThan(2);
     expect(vehicle.chunkCount).toBe(1);
   });
+
+  it('switches to an owned vehicle shape and keeps damage repairable', async () => {
+    vehicle?.dispose();
+    vehicle = await RapierVehicle.create(origin.center);
+    const bike = vehicle.switchVehicle('motorbike');
+    expect(bike.vehicleId).toBe('motorbike');
+    expect(bike.wheels).toHaveLength(2);
+
+    vehicle.setDamage(42);
+    expect(vehicle.snapshot().damage).toBe(42);
+    expect(vehicle.repair().damage).toBe(0);
+  });
 });

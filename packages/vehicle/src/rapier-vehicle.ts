@@ -3,25 +3,28 @@ import type { CarState, LonLat, PlayerInput, Point2, WheelState } from '@openstr
 import type { ChunkGeometry, TileCell } from '@openstreet-racer/world';
 import { lonLatToLocalMeters } from '@openstreet-racer/world';
 
-const WHEEL_RADIUS = 0.36;
-const WHEEL_REST_LENGTH = 0.24;
-const CHASSIS_START_HEIGHT = 0.9;
-const MAX_FORWARD_SPEED = 36;
-const MAX_REVERSE_SPEED = 6;
-const FRONT_WHEELS = [0, 1];
-const REAR_WHEELS = [2, 3];
+import { getVehicleDefinition, STARTING_VEHICLE_ID, type VehicleDefinition } from './catalog';
+
+const DEFAULT_WHEEL_REST_LENGTH = 0.24;
+const MINIMUM_CHASSIS_START_HEIGHT = 0.78;
 
 export class RapierVehicle {
   private readonly world: RAPIER.World;
   private readonly ground: RAPIER.RigidBody;
-  private readonly chassis: RAPIER.RigidBody;
-  private readonly controller: RAPIER.DynamicRayCastVehicleController;
+  private chassis: RAPIER.RigidBody;
+  private controller: RAPIER.DynamicRayCastVehicleController;
   private readonly chunkBodies = new Map<string, RAPIER.RigidBody>();
   private origin: LonLat;
+  private definition: VehicleDefinition;
+  private frontWheels: readonly number[] = [];
+  private rearWheels: readonly number[] = [];
+  private damage = 0;
+  private lastImpactAtMs = 0;
 
-  private constructor(world: RAPIER.World, origin: LonLat) {
+  private constructor(world: RAPIER.World, origin: LonLat, vehicleId: string) {
     this.world = world;
     this.origin = { ...origin };
+    this.definition = getVehicleDefinition(vehicleId);
     this.world.timestep = 1 / 60;
     const groundBody = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
     this.world.createCollider(
@@ -29,83 +32,58 @@ export class RapierVehicle {
       groundBody,
     );
     this.ground = groundBody;
-
-    const chassisDesc = RAPIER.RigidBodyDesc.dynamic()
-      .setTranslation(0, CHASSIS_START_HEIGHT, 0)
-      .setRotation({ x: 0, y: 1, z: 0, w: 0 })
-      .setAdditionalMass(950)
-      .setLinearDamping(0.08)
-      .setAngularDamping(1.4)
-      .lockRotations();
-    this.chassis = this.world.createRigidBody(chassisDesc);
-    this.chassis.setEnabledRotations(false, true, false, true);
-    this.chassis.enableCcd(true);
-    this.world.createCollider(
-      RAPIER.ColliderDesc.cuboid(0.92, 0.32, 1.88).setFriction(0.7),
-      this.chassis,
-    );
-
-    this.controller = this.world.createVehicleController(this.chassis);
-    const wheels = [
-      { x: -0.82, z: 1.2 },
-      { x: 0.82, z: 1.2 },
-      { x: -0.82, z: -1.2 },
-      { x: 0.82, z: -1.2 },
-    ];
-    for (const [index, wheel] of wheels.entries()) {
-      this.controller.addWheel(
-        { x: wheel.x, y: -0.16, z: wheel.z },
-        { x: 0, y: -1, z: 0 },
-        { x: -1, y: 0, z: 0 },
-        WHEEL_REST_LENGTH,
-        WHEEL_RADIUS,
-      );
-      this.controller.setWheelSuspensionStiffness(index, 38);
-      this.controller.setWheelSuspensionCompression(index, 5.2);
-      this.controller.setWheelSuspensionRelaxation(index, 3.8);
-      this.controller.setWheelMaxSuspensionTravel(index, 0.32);
-      this.controller.setWheelMaxSuspensionForce(index, 9_000);
-      this.controller.setWheelFrictionSlip(index, 5.2);
-      this.controller.setWheelSideFrictionStiffness(index, 1.4);
-    }
+    const rig = this.createVehicleRig();
+    this.chassis = rig.chassis;
+    this.controller = rig.controller;
+    this.frontWheels = rig.frontWheels;
+    this.rearWheels = rig.rearWheels;
   }
 
-  static async create(origin: LonLat): Promise<RapierVehicle> {
+  static async create(origin: LonLat, vehicleId = STARTING_VEHICLE_ID): Promise<RapierVehicle> {
     await RAPIER.init();
-    return new RapierVehicle(new RAPIER.World({ x: 0, y: -9.81, z: 0 }), origin);
+    return new RapierVehicle(new RAPIER.World({ x: 0, y: -9.81, z: 0 }), origin, vehicleId);
   }
 
   step(input: PlayerInput, deltaSeconds: number): CarState {
     const delta = clamp(deltaSeconds, 0, 1 / 30);
     const speed = this.controller.currentVehicleSpeed();
+    const damageFactor = 1 - this.damage * 0.0045;
+    const steeringFactor = 1 - this.damage * 0.0025;
     let engineForce = 0;
     let braking = 0;
 
     if (input.brake > 0) {
-      if (speed > 0.45) braking = clamp(input.brake, 0, 1) * 1_600;
-      else engineForce = -clamp(input.brake, 0, 1) * 2_200;
+      if (speed > 0.45) braking = clamp(input.brake, 0, 1) * this.definition.handling.brakeForce;
+      else engineForce = -clamp(input.brake, 0, 1) * this.definition.handling.engineForce * 0.76;
     } else if (input.throttle > 0) {
-      if (speed < -0.45) braking = clamp(input.throttle, 0, 1) * 1_200;
-      else engineForce = clamp(input.throttle, 0, 1) * 2_700;
+      if (speed < -0.45)
+        braking = clamp(input.throttle, 0, 1) * this.definition.handling.brakeForce * 0.7;
+      else
+        engineForce =
+          clamp(input.throttle, 0, 1) * this.definition.handling.engineForce * damageFactor;
     }
 
-    if (speed >= MAX_FORWARD_SPEED && engineForce > 0) engineForce = 0;
-    if (speed <= -MAX_REVERSE_SPEED && engineForce < 0) engineForce = 0;
+    if (speed >= this.definition.handling.maxSpeedMps && engineForce > 0) engineForce = 0;
+    if (speed <= -this.definition.handling.maxReverseMps && engineForce < 0) engineForce = 0;
     const handbrake = clamp(input.handbrake, 0, 1);
-    for (const wheel of FRONT_WHEELS) {
-      this.controller.setWheelSteering(wheel, -clamp(input.steer, -1, 1) * 0.48);
-      this.controller.setWheelEngineForce(wheel, engineForce * 0.3);
+    for (const wheel of this.frontWheels) {
+      this.controller.setWheelSteering(
+        wheel,
+        -clamp(input.steer, -1, 1) * this.definition.handling.steeringRadians * steeringFactor,
+      );
+      this.controller.setWheelEngineForce(wheel, (engineForce / this.frontWheels.length) * 0.3);
       this.controller.setWheelBrake(wheel, braking + handbrake * 450);
     }
-    for (const wheel of REAR_WHEELS) {
+    for (const wheel of this.rearWheels) {
       this.controller.setWheelSteering(wheel, 0);
-      this.controller.setWheelEngineForce(wheel, engineForce * 0.7);
+      this.controller.setWheelEngineForce(wheel, (engineForce / this.rearWheels.length) * 0.7);
       this.controller.setWheelBrake(wheel, braking + handbrake * 1_800);
     }
-
+    const speedBeforeStep = Math.hypot(this.chassis.linvel().x, this.chassis.linvel().z);
     this.world.timestep = delta;
     this.controller.updateVehicle(delta);
     this.world.step();
+    this.recordImpact(speedBeforeStep);
     this.chassis.wakeUp();
     return this.snapshot();
   }
@@ -121,6 +99,8 @@ export class RapierVehicle {
     const speedMetersPerSecond = velocity.x * forwardX + velocity.z * forwardZ;
     return {
       id: 'player',
+      vehicleId: this.definition.id,
+      damage: this.damage,
       position: { x: translation.x, y: -translation.z },
       velocity: { x: velocity.x, y: -velocity.z },
       altitudeMeters: translation.y,
@@ -131,9 +111,34 @@ export class RapierVehicle {
     };
   }
 
+  switchVehicle(vehicleId: string): CarState {
+    const nextDefinition = getVehicleDefinition(vehicleId);
+    if (nextDefinition.id === this.definition.id) return this.snapshot();
+    const previous = this.snapshot();
+    this.world.removeVehicleController(this.controller);
+    this.world.removeRigidBody(this.chassis);
+    this.definition = nextDefinition;
+    const rig = this.createVehicleRig();
+    this.chassis = rig.chassis;
+    this.controller = rig.controller;
+    this.frontWheels = rig.frontWheels;
+    this.rearWheels = rig.rearWheels;
+    this.placeAt(previous.position, previous.headingRadians);
+    return this.snapshot();
+  }
+
+  setDamage(value: number): void {
+    this.damage = clamp(value, 0, 100);
+  }
+
+  repair(): CarState {
+    this.damage = 0;
+    return this.snapshot();
+  }
+
   placeAt(position: Point2, headingRadians: number): void {
     const yaw = Math.PI - headingRadians;
-    this.chassis.setTranslation({ x: position.x, y: CHASSIS_START_HEIGHT, z: -position.y }, true);
+    this.chassis.setTranslation({ x: position.x, y: this.startHeight(), z: -position.y }, true);
     this.chassis.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
     this.chassis.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.chassis.setAngvel({ x: 0, y: 0, z: 0 }, true);
@@ -184,6 +189,84 @@ export class RapierVehicle {
     }
   }
 
+  private createVehicleRig(): {
+    chassis: RAPIER.RigidBody;
+    controller: RAPIER.DynamicRayCastVehicleController;
+    frontWheels: number[];
+    rearWheels: number[];
+  } {
+    const { dimensions, handling, visual } = this.definition;
+    const chassis = this.world.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic()
+        .setTranslation(0, this.startHeight(), 0)
+        .setRotation({ x: 0, y: 1, z: 0, w: 0 })
+        .setAdditionalMass(handling.massKg)
+        .setLinearDamping(0.08)
+        .setAngularDamping(1.4)
+        .lockRotations(),
+    );
+    chassis.setEnabledRotations(false, true, false, true);
+    chassis.enableCcd(true);
+    this.world.createCollider(
+      RAPIER.ColliderDesc.cuboid(
+        dimensions.width * 0.5,
+        Math.max(0.24, dimensions.height * 0.27),
+        dimensions.length * 0.5,
+      ).setFriction(0.7),
+      chassis,
+    );
+    const controller = this.world.createVehicleController(chassis);
+    const frontWheels: number[] = [];
+    const rearWheels: number[] = [];
+    const wheelPairs =
+      visual === 'motorbike'
+        ? [
+            { x: 0, z: dimensions.wheelbase * 0.5, axle: frontWheels },
+            { x: 0, z: -dimensions.wheelbase * 0.5, axle: rearWheels },
+          ]
+        : [
+            { x: -dimensions.track * 0.5, z: dimensions.wheelbase * 0.5, axle: frontWheels },
+            { x: dimensions.track * 0.5, z: dimensions.wheelbase * 0.5, axle: frontWheels },
+            { x: -dimensions.track * 0.5, z: -dimensions.wheelbase * 0.5, axle: rearWheels },
+            { x: dimensions.track * 0.5, z: -dimensions.wheelbase * 0.5, axle: rearWheels },
+          ];
+    const wheelRestLength =
+      DEFAULT_WHEEL_REST_LENGTH * Math.max(0.6, dimensions.wheelRadius / 0.36);
+    for (const wheel of wheelPairs) {
+      const index = controller.numWheels();
+      controller.addWheel(
+        { x: wheel.x, y: -dimensions.height * 0.14, z: wheel.z },
+        { x: 0, y: -1, z: 0 },
+        { x: -1, y: 0, z: 0 },
+        wheelRestLength,
+        dimensions.wheelRadius,
+      );
+      wheel.axle.push(index);
+      controller.setWheelSuspensionStiffness(index, handling.suspensionStiffness);
+      controller.setWheelSuspensionCompression(index, 5.2);
+      controller.setWheelSuspensionRelaxation(index, 3.8);
+      controller.setWheelMaxSuspensionTravel(index, 0.32);
+      controller.setWheelMaxSuspensionForce(index, handling.massKg * 9.5);
+      controller.setWheelFrictionSlip(index, handling.grip);
+      controller.setWheelSideFrictionStiffness(index, 1.4);
+    }
+    return { chassis, controller, frontWheels, rearWheels };
+  }
+
+  private recordImpact(speedBeforeStep: number): void {
+    const velocity = this.chassis.linvel();
+    const speedAfterStep = Math.hypot(velocity.x, velocity.z);
+    const impact = speedBeforeStep - speedAfterStep;
+    const timestamp = Date.now();
+    if (speedBeforeStep < 7 || impact < 3.2 || timestamp - this.lastImpactAtMs < 1_200) return;
+    this.damage = Math.min(100, this.damage + clamp((impact - 2.4) * 2.2, 4, 22));
+    this.lastImpactAtMs = timestamp;
+  }
+
+  private startHeight(): number {
+    return Math.max(MINIMUM_CHASSIS_START_HEIGHT, this.definition.dimensions.height * 0.68);
+  }
+
   private readWheelStates(): WheelState[] {
     return Array.from({ length: this.controller.numWheels() }, (_, index) => {
       const connection = this.controller.wheelChassisConnectionPointCs(index);
@@ -192,7 +275,7 @@ export class RapierVehicle {
           x: connection?.x ?? 0,
           y:
             (connection?.y ?? -0.16) -
-            (this.controller.wheelSuspensionLength(index) ?? WHEEL_REST_LENGTH),
+            (this.controller.wheelSuspensionLength(index) ?? DEFAULT_WHEEL_REST_LENGTH),
           z: connection?.z ?? 0,
         },
         rotationRadians: this.controller.wheelRotation(index) ?? 0,
