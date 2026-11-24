@@ -3,6 +3,7 @@ import {
   FALLBACK_LOCATION_LABEL,
   type LonLat,
   type NetworkCarState,
+  type PlayerProfile,
   type RouteFailure,
   type RouteResult,
   type WorldSnapshot,
@@ -15,7 +16,7 @@ import {
   readGameState,
   resetGameState,
 } from '@openstreet-racer/game';
-import { localMetersToLonLat } from '@openstreet-racer/world';
+import { haversineMeters, localMetersToLonLat } from '@openstreet-racer/world';
 import { InputController, renderHud } from '@openstreet-racer/ui';
 import { searchCity } from './location';
 import { AmbientWorldStore } from './ambient-store';
@@ -23,7 +24,11 @@ import { VehicleAudio } from './vehicle-audio';
 import { GameMap } from './road-map';
 import { MultiplayerClient, defaultMultiplayerUrl, getOrCreateHandle } from './multiplayer-client';
 import { RemotePlayerStore } from './remote-player-store';
+import { GameMenu } from './game-menu';
+import { loadVehicleMods } from './mod-loader';
+import { DEFAULT_GAME_SETTINGS, ProgressStore, type GameSettings } from './progress-store';
 import type { WorldRuntime } from './world-runtime';
+import type { MissionMarker } from './world-renderer';
 import './styles.css';
 
 const MAX_FRAME_DELTA_SECONDS = 0.25;
@@ -67,7 +72,15 @@ const hudElements = {
   status: element<HTMLElement>('status'),
 };
 
+let currentSettings: GameSettings = DEFAULT_GAME_SETTINGS;
+let currentProfile: PlayerProfile | null = null;
+let reportedDamage = 0;
+let nextDamageReportAt = 0;
+let pendingMissionAction = '';
+let pendingMissionActionUntil = 0;
+
 let locationLabel = FALLBACK_LOCATION_LABEL;
+let startingLocation: LonLat = { ...FALLBACK_LOCATION };
 let statusMessage = 'Starting 3D driving world…';
 let streetName: string | null = null;
 let lastFrameAt = performance.now();
@@ -84,6 +97,7 @@ let pendingRouteId: number | null = null;
 let pendingRouteLabel = '';
 const remotePlayerStore = new RemotePlayerStore();
 let frameRequestId = 0;
+const progressStore = new ProgressStore();
 const gameMap = new GameMap(
   element('minimap'),
   () => {
@@ -104,17 +118,37 @@ const gameMap = new GameMap(
 );
 const controls = new InputController(element('joystick'), element('joystick-knob'));
 const vehicleAudio = new VehicleAudio();
+const gameMenu = new GameMenu(
+  element('game-menu'),
+  element<HTMLButtonElement>('game-menu-toggle'),
+  currentSettings,
+  {
+    requestMissions: () => multiplayer?.requestMissions(),
+    missionAction: (action, missionId) => multiplayer?.sendMissionAction(action, missionId),
+    garageAction: (action, vehicleId) => multiplayer?.sendGarageAction(action, vehicleId),
+    respawn: respawnPlayer,
+    requestLeaderboard: (raceId) => multiplayer?.requestLeaderboard(raceId),
+    publishRace: publishCommunityRace,
+    saveSettings: applySettings,
+  },
+);
+controls.setMode(currentSettings.controlMode);
+void progressStore.loadProfile().then((profile) => {
+  if (!profile || currentProfile) return;
+  currentProfile = profile;
+  gameMenu.setProfile(profile);
+});
+
+void progressStore.loadSettings().then((settings) => applySettings(settings, true));
 masterVolume.value = String(vehicleAudio.volume);
 updateAudioControls();
 window.addEventListener('pointerdown', () => vehicleAudio.activate(), { once: true });
 window.addEventListener('keydown', () => vehicleAudio.activate(), { once: true });
 masterVolume.addEventListener('input', () => {
-  vehicleAudio.setVolume(Number(masterVolume.value));
-  updateAudioControls();
+  applySettings({ ...currentSettings, audioVolume: Number(masterVolume.value) });
 });
 audioMute.addEventListener('click', () => {
-  vehicleAudio.toggleMuted();
-  updateAudioControls();
+  applySettings({ ...currentSettings, audioMuted: !vehicleAudio.muted });
 });
 
 function startAt(location: LonLat, label: string, status: string): void {
@@ -131,6 +165,8 @@ function startAt(location: LonLat, label: string, status: string): void {
     ),
   };
   resetGameState(origin);
+  startingLocation = { ...origin };
+
   if (runtime) publishPlayerCar(runtime.reset(origin));
   locationLabel = label;
   statusMessage = status;
@@ -145,8 +181,18 @@ function startAt(location: LonLat, label: string, status: string): void {
   runtime?.setRoute(null);
   gameMap.setRoute(null);
   routeStatus.textContent = 'Enter a place to plan a route.';
+  if (currentProfile?.activeMission) renderActiveMission();
 
   multiplayer?.relocate();
+}
+
+function respawnPlayer(): void {
+  if (!runtime) {
+    gameMenu.setStatus('The world is still loading.');
+    return;
+  }
+  startAt(startingLocation, locationLabel, 'Respawned at your starting area');
+  gameMenu.setStatus('Respawned. Vehicle damage remains until repaired.');
 }
 
 function requestLocation(): void {
@@ -240,6 +286,11 @@ routeForm.addEventListener('submit', (event) => {
 
 routeClear.addEventListener('click', () => {
   pendingRouteId = null;
+  if (currentProfile?.activeMission) {
+    renderActiveMission();
+    routeStatus.textContent = 'The active mission route cannot be cleared.';
+    return;
+  }
   runtime?.setRoute(null);
   gameMap.setRoute(null);
   routeStatus.textContent = 'Route cleared.';
@@ -313,9 +364,18 @@ function connectMultiplayer(): void {
       worldStatus.textContent = describeWorld(snapshot);
     },
     onRoute: handleRouteResult,
+    onProfile: applyProfile,
+    onMissions: (offers, activeMission) => {
+      gameMenu.setOffers(offers, activeMission);
+    },
+    onLeaderboard: (snapshot) => gameMenu.setLeaderboard(snapshot),
+    onRaceCreated: (offer) => {
+      gameMenu.setStatus(`Published ${offer.title}. Nearby players can now find it.`);
+    },
     onChat: (message) => appendChatLine(message.handle, message.text),
     onStatus: (message) => {
       networkStatus.textContent = message;
+      gameMenu.setStatus(message);
       if (/offline|failed|connecting/iu.test(message)) {
         ambientWorldStore.clear();
         runtime?.setWorldSnapshot(ambientWorldStore.sample());
@@ -329,6 +389,7 @@ function networkCarState(): NetworkCarState {
   const state = readGameState();
   const car = state.cars[0];
   return {
+    vehicleId: car.vehicleId ?? 'sedan',
     position: localMetersToLonLat(car.position, state.origin),
     altitudeMeters: car.altitudeMeters,
     velocity: {
@@ -339,6 +400,115 @@ function networkCarState(): NetworkCarState {
     headingRadians: car.headingRadians,
     speedMetersPerSecond: car.speedMetersPerSecond,
   };
+}
+
+function applyProfile(profile: PlayerProfile): void {
+  const previousMissionId = currentProfile?.activeMission?.offer.id;
+  currentProfile = profile;
+  gameMenu.setProfile(profile);
+  void progressStore.saveProfile(profile);
+  reportedDamage = profile.damage;
+  if (previousMissionId !== profile.activeMission?.offer.id) {
+    pendingMissionAction = '';
+  }
+  if (runtime) {
+    const currentVehicleId = readGameState().cars[0].vehicleId ?? 'sedan';
+    if (currentVehicleId !== profile.selectedVehicleId) {
+      publishPlayerCar(runtime.selectVehicle(profile.selectedVehicleId));
+    }
+    const currentDamage = readGameState().cars[0].damage ?? 0;
+    if (currentDamage !== profile.damage) publishPlayerCar(runtime.setDamage(profile.damage));
+  }
+  if (profile.activeMission) {
+    renderActiveMission();
+  } else if (previousMissionId) {
+    runtime?.setRoute(null);
+    runtime?.setMissionMarkers([]);
+    gameMap.setRoute(null);
+  }
+}
+
+function renderActiveMission(): void {
+  const active = currentProfile?.activeMission;
+  if (!active) return;
+  const { offer } = active;
+  const route = active.startedAtMs === null ? [offer.pickup.location, ...offer.route] : offer.route;
+  const markers: MissionMarker[] = [];
+  if (active.startedAtMs === null) {
+    markers.push({ location: offer.pickup.location, kind: 'pickup', active: true });
+  }
+  offer.checkpoints.forEach((location, index) => {
+    if (index < active.nextCheckpointIndex) return;
+    markers.push({
+      location,
+      kind: 'checkpoint',
+      active: index === active.nextCheckpointIndex,
+    });
+  });
+  markers.push({
+    location: offer.destination.location,
+    kind: 'destination',
+    active: active.startedAtMs !== null && active.nextCheckpointIndex >= offer.checkpoints.length,
+  });
+  runtime?.setRoute(route);
+  runtime?.setMissionMarkers(markers);
+  gameMap.setRoute(route);
+}
+
+function updateMissionProgress(location: LonLat, now: number): void {
+  const mission = currentProfile?.activeMission;
+  if (!mission || !multiplayer) {
+    pendingMissionAction = '';
+    return;
+  }
+  let action: 'start' | 'checkpoint' | 'complete';
+  let checkpointIndex: number | undefined;
+  let target: LonLat;
+  let radius: number;
+  if (mission.startedAtMs === null) {
+    action = 'start';
+    target = mission.offer.pickup.location;
+    radius = 45;
+  } else if (mission.nextCheckpointIndex < mission.offer.checkpoints.length) {
+    action = 'checkpoint';
+    checkpointIndex = mission.nextCheckpointIndex;
+    target = mission.offer.checkpoints[checkpointIndex]!;
+    radius = 55;
+  } else {
+    action = 'complete';
+    target = mission.offer.destination.location;
+    radius = 45;
+  }
+  const key = `${mission.offer.id}:${action}:${checkpointIndex ?? ''}`;
+  if (haversineMeters(location, target) > radius) {
+    if (pendingMissionAction === key && now >= pendingMissionActionUntil) pendingMissionAction = '';
+    return;
+  }
+  if (pendingMissionAction === key && now < pendingMissionActionUntil) return;
+  multiplayer.sendMissionAction(action, mission.offer.id, checkpointIndex);
+  pendingMissionAction = key;
+  pendingMissionActionUntil = now + 1_500;
+}
+
+function publishCommunityRace(title: string, destinationQuery: string): void {
+  if (!multiplayer) {
+    gameMenu.setStatus('Connect to the game server before publishing a race.');
+    return;
+  }
+  gameMenu.setStatus('Looking up the race destination…');
+  void searchCity(destinationQuery)
+    .then((place) => {
+      if (!place) {
+        gameMenu.setStatus('No matching destination found.');
+        return;
+      }
+      if (!multiplayer?.publishRace(title, place.location)) {
+        gameMenu.setStatus('Connect to the game server before publishing a race.');
+        return;
+      }
+      gameMenu.setStatus('Planning a road route for your race…');
+    })
+    .catch(() => gameMenu.setStatus('Place search is unavailable. Try again shortly.'));
 }
 
 function handleRouteResult(result: RouteResult | RouteFailure): void {
@@ -403,8 +573,25 @@ function updateAudioControls(): void {
   volumeValue.textContent = volumeValue.value;
 }
 
+function applySettings(settings: GameSettings, refreshMenu = false): void {
+  currentSettings = settings;
+  controls.setMode(settings.controlMode);
+  vehicleAudio.setVolume(settings.audioVolume);
+  vehicleAudio.setMuted(settings.audioMuted);
+  runtime?.setGraphicsQuality(settings.graphicsQuality);
+  document.documentElement.lang = settings.language;
+  updateAudioControls();
+  if (refreshMenu) gameMenu.setSettings(settings);
+  void progressStore.saveSettings(settings);
+}
+
 async function initializeWorld(): Promise<void> {
   try {
+    const mods = await loadVehicleMods().catch(() => []);
+    if (mods.length) {
+      gameMenu.refresh();
+      gameMenu.setStatus(`${mods.length} local vehicle mod${mods.length === 1 ? '' : 's'} loaded.`);
+    }
     const { WorldRuntime } = await import('./world-runtime');
     runtime = await WorldRuntime.create(
       element('world'),
@@ -416,6 +603,7 @@ async function initializeWorld(): Promise<void> {
       },
     );
     publishPlayerCar(runtime.reset(readGameState().origin));
+    if (currentProfile?.activeMission) renderActiveMission();
     statusMessage = 'Physics ready — streaming nearby streets';
     connectMultiplayer();
     setChatEmpty();
@@ -453,6 +641,13 @@ function frame(now: number): void {
   const player = current.cars[0];
   const location = localMetersToLonLat(player.position, current.origin);
   vehicleAudio.update(player, frameInput);
+  if (multiplayer && (player.damage ?? 0) > reportedDamage && now >= nextDamageReportAt) {
+    multiplayer.sendDamageReport(player.damage ?? 0);
+    reportedDamage = player.damage ?? 0;
+    nextDamageReportAt = now + 1_000;
+  }
+  updateMissionProgress(location, now);
+
   if (gameMap.isLoaded()) {
     if (now >= nextStreetQueryAt) {
       streetName = gameMap.streetNameNear(location);

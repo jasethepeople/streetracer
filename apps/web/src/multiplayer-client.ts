@@ -2,8 +2,12 @@ import {
   CLIENT_STATE_INTERVAL_MS,
   MAX_CHAT_CHARACTERS,
   PROTOCOL_VERSION,
+  type ActiveMission,
+  type LeaderboardSnapshot,
   type LonLat,
+  type MissionOffer,
   type NetworkCarState,
+  type PlayerProfile,
   type PublicPlayerState,
   type RouteFailure,
   type RouteResult,
@@ -19,6 +23,13 @@ export interface MultiplayerClientCallbacks {
   readonly onChat: (message: Extract<ServerMessage, { type: 'chat' }>) => void;
   readonly onWorld: (snapshot: WorldSnapshot, receivedAt: number) => void;
   readonly onRoute: (result: RouteResult | RouteFailure) => void;
+  readonly onProfile: (profile: PlayerProfile) => void;
+  readonly onMissions: (
+    offers: readonly MissionOffer[],
+    activeMission: ActiveMission | null,
+  ) => void;
+  readonly onLeaderboard: (snapshot: LeaderboardSnapshot) => void;
+  readonly onRaceCreated: (offer: MissionOffer) => void;
   readonly onStatus: (message: string) => void;
 }
 
@@ -58,6 +69,53 @@ export class MultiplayerClient {
     const requestId = this.routeSequence++;
     const sent = this.send({ version: PROTOCOL_VERSION, type: 'route', requestId, destination });
     return sent ? requestId : null;
+  }
+
+  requestMissions(): void {
+    if (this.joined) this.send({ version: PROTOCOL_VERSION, type: 'missions-request' });
+  }
+
+  publishRace(title: string, destination: LonLat): boolean {
+    if (!this.joined) return false;
+    return this.send({ version: PROTOCOL_VERSION, type: 'race-create', title, destination });
+  }
+
+  sendMissionAction(
+    action: 'accept' | 'abandon' | 'start' | 'checkpoint' | 'complete',
+    missionId: string,
+    checkpointIndex?: number,
+  ): void {
+    if (!this.joined) return;
+    this.send({
+      version: PROTOCOL_VERSION,
+      type: 'mission-action',
+      action,
+      missionId,
+      ...(checkpointIndex === undefined ? {} : { checkpointIndex }),
+    });
+  }
+
+  sendGarageAction(action: 'buy' | 'select' | 'repair', vehicleId?: string): void {
+    if (!this.joined) return;
+    this.send({
+      version: PROTOCOL_VERSION,
+      type: 'garage-action',
+      action,
+      ...(vehicleId ? { vehicleId } : {}),
+    });
+  }
+
+  requestLeaderboard(raceId?: string): void {
+    if (!this.joined) return;
+    this.send({
+      version: PROTOCOL_VERSION,
+      type: 'leaderboard-request',
+      ...(raceId ? { raceId } : {}),
+    });
+  }
+
+  sendDamageReport(damage: number): void {
+    if (this.joined) this.send({ version: PROTOCOL_VERSION, type: 'damage-report', damage });
   }
 
   relocate(): void {
@@ -100,6 +158,7 @@ export class MultiplayerClient {
         version: PROTOCOL_VERSION,
         type: 'hello',
         handle: this.handle,
+        anonymousPlayerId: getOrCreateAnonymousPlayerId(),
         car: this.callbacks.getCar(),
       });
     });
@@ -136,6 +195,9 @@ export class MultiplayerClient {
         this.joined = true;
         this.handle = message.handle;
         this.callbacks.onStatus(`Online as ${message.handle}`);
+        this.callbacks.onProfile(message.profile);
+        this.requestMissions();
+        this.requestLeaderboard();
         break;
       case 'roster':
         this.callbacks.onRoster(message.players, receivedAt);
@@ -154,6 +216,18 @@ export class MultiplayerClient {
         break;
       case 'route-result':
         this.callbacks.onRoute(message.result);
+        break;
+      case 'missions':
+        this.callbacks.onMissions(message.offers, message.activeMission);
+        break;
+      case 'progress':
+        this.callbacks.onProfile(message.profile);
+        break;
+      case 'leaderboard':
+        this.callbacks.onLeaderboard(message.snapshot);
+        break;
+      case 'race-created':
+        this.callbacks.onRaceCreated(message.offer);
         break;
       case 'pong':
         break;
@@ -218,6 +292,28 @@ export function getOrCreateHandle(): string {
   } catch {
     return createGuestHandle();
   }
+}
+
+export function getOrCreateAnonymousPlayerId(): string {
+  try {
+    const key = 'openstreet-racer-player-id';
+    const saved = window.localStorage.getItem(key);
+    if (saved && isUuid(saved)) return saved.toLowerCase();
+    const value = new Uint8Array(16);
+    crypto.getRandomValues(value);
+    value[6] = ((value[6] ?? 0) & 0x0f) | 0x40;
+    value[8] = ((value[8] ?? 0) & 0x3f) | 0x80;
+    const id = [...value].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+    const formatted = `${id.slice(0, 8)}-${id.slice(8, 12)}-${id.slice(12, 16)}-${id.slice(16, 20)}-${id.slice(20)}`;
+    window.localStorage.setItem(key, formatted);
+    return formatted;
+  } catch {
+    return '00000000-0000-4000-8000-000000000000';
+  }
+}
+
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(value);
 }
 
 function createGuestHandle(): string {

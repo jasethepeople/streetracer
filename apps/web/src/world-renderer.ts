@@ -10,6 +10,7 @@ import {
 } from '@openstreet-racer/shared';
 import type { ChunkGeometry, TileCell } from '@openstreet-racer/world';
 import { lonLatToLocalMeters } from '@openstreet-racer/world';
+import { getVehicleDefinition } from '@openstreet-racer/vehicle/catalog';
 import type { ChunkSink } from './chunk-streamer';
 import type { RemotePlayerRenderState } from './remote-player-store';
 
@@ -22,6 +23,7 @@ interface RemoteCarView {
   readonly group: THREE.Group;
   readonly label: HTMLDivElement;
   handle: string;
+  vehicleId: string;
 }
 
 interface AmbientActorView {
@@ -39,6 +41,17 @@ export interface StreamStats {
   active: number;
   loading: number;
   queued: number;
+}
+
+export interface MissionMarker {
+  readonly location: Readonly<LonLat>;
+  readonly kind: 'pickup' | 'checkpoint' | 'destination';
+  readonly active: boolean;
+}
+
+interface MissionMarkerView {
+  readonly group: THREE.Group;
+  readonly location: Readonly<LonLat>;
 }
 
 const MAX_PIXEL_RATIO = 1.25;
@@ -86,10 +99,15 @@ export class WorldRenderer implements ChunkSink {
   private readonly world = new THREE.Group();
   private readonly car = new THREE.Group();
   private readonly carWheels: THREE.Group[] = [];
+  private readonly dentMeshes: THREE.Mesh[] = [];
+  private carVehicleId = 'sedan';
+  private currentDamage = -1;
   private readonly remoteCars = new Map<string, RemoteCarView>();
   private readonly remoteGroup = new THREE.Group();
   private readonly ambientGroup = new THREE.Group();
   private readonly routeGroup = new THREE.Group();
+  private readonly missionMarkerGroup = new THREE.Group();
+  private readonly missionMarkerViews = new Map<string, MissionMarkerView>();
   private readonly ambientActors = new Map<string, AmbientActorView>();
   private readonly trafficControls = new Map<string, TrafficControlView>();
   private routePoints: readonly LonLat[] = [];
@@ -147,6 +165,7 @@ export class WorldRenderer implements ChunkSink {
       this.remoteGroup,
       this.ambientGroup,
       this.routeGroup,
+      this.missionMarkerGroup,
       this.ambientLight,
       this.sun,
       this.sun.target,
@@ -164,6 +183,7 @@ export class WorldRenderer implements ChunkSink {
     this.origin = { ...origin };
     for (const chunk of this.chunks.values()) this.positionChunk(chunk);
     this.routeNeedsUpdate = true;
+    this.updateMissionMarkerPositions();
   }
 
   reset(origin: LonLat): void {
@@ -184,6 +204,53 @@ export class WorldRenderer implements ChunkSink {
     this.routePoints = points?.map((point) => ({ ...point })) ?? [];
     this.routeNeedsUpdate = true;
     this.updateRouteGeometry();
+  }
+
+  setMissionMarkers(markers: readonly MissionMarker[]): void {
+    this.clearMissionMarkers();
+    markers.forEach((marker, index) => {
+      const group = new THREE.Group();
+      const color =
+        marker.kind === 'pickup' ? '#ffe165' : marker.kind === 'checkpoint' ? '#55e6bb' : '#f28d57';
+      const opacity = marker.active ? 0.96 : 0.42;
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(marker.active ? 1.2 : 0.8, marker.active ? 1.65 : 1.1, 24),
+        new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity,
+          side: THREE.DoubleSide,
+          depthTest: false,
+        }),
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.08;
+      ring.renderOrder = 12;
+      const beacon = new THREE.Mesh(
+        new THREE.CylinderGeometry(
+          marker.active ? 0.2 : 0.11,
+          marker.active ? 0.32 : 0.18,
+          marker.active ? 3.8 : 2.5,
+          8,
+        ),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthTest: false }),
+      );
+      beacon.position.y = marker.active ? 1.95 : 1.3;
+      beacon.renderOrder = 12;
+      const cap = new THREE.Mesh(
+        new THREE.SphereGeometry(marker.active ? 0.48 : 0.3, 10, 8),
+        new THREE.MeshBasicMaterial({ color, depthTest: false }),
+      );
+      cap.position.y = marker.active ? 4 : 2.7;
+      cap.renderOrder = 12;
+      group.add(ring, beacon, cap);
+      this.missionMarkerGroup.add(group);
+      this.missionMarkerViews.set(`${marker.kind}-${index}`, {
+        group,
+        location: { ...marker.location },
+      });
+    });
+    this.updateMissionMarkerPositions();
   }
 
   clearRoute(): void {
@@ -283,6 +350,7 @@ export class WorldRenderer implements ChunkSink {
     this.updateRouteGeometry();
 
     const target = new THREE.Vector3(player.position.x, player.altitudeMeters, -player.position.y);
+    this.ensureCarAppearance(player.vehicleId ?? 'sedan', player.damage ?? 0);
     this.car.position.copy(target);
     this.car.rotation.set(0, Math.PI - player.headingRadians, 0);
     this.updateWheels(player.wheels);
@@ -315,6 +383,12 @@ export class WorldRenderer implements ChunkSink {
     this.debugOverlay.hidden = !visible;
   }
 
+  setGraphicsQuality(quality: 'low' | 'medium' | 'high'): void {
+    const cap = quality === 'low' ? 0.7 : quality === 'high' ? MAX_PIXEL_RATIO : 1;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cap));
+    this.resize();
+  }
+
   toggleCameraMode(): 'chase' | 'hood' {
     this.cameraMode = this.cameraMode === 'chase' ? 'hood' : 'chase';
     this.lastCameraPosition.set(0, 0, 0);
@@ -328,6 +402,7 @@ export class WorldRenderer implements ChunkSink {
     for (const id of [...this.ambientActors.keys()]) this.removeAmbientActor(id);
     for (const id of [...this.trafficControls.keys()]) this.removeTrafficControl(id);
     this.clearRoute();
+    this.clearMissionMarkers();
     this.remoteBodyGeometry.dispose();
     this.remoteCabinGeometry.dispose();
     this.remoteBodyMaterial.dispose();
@@ -390,6 +465,26 @@ export class WorldRenderer implements ChunkSink {
     this.routeLine = new THREE.Line(geometry, material);
     this.routeLine.renderOrder = 10;
     this.routeGroup.add(this.routeLine);
+  }
+
+  private updateMissionMarkerPositions(): void {
+    for (const view of this.missionMarkerViews.values()) {
+      const position = lonLatToLocalMeters(view.location, this.origin);
+      view.group.position.set(position.x, 0, -position.y);
+    }
+  }
+
+  private clearMissionMarkers(): void {
+    for (const view of this.missionMarkerViews.values()) {
+      this.missionMarkerGroup.remove(view.group);
+      view.group.traverse((object) => {
+        if (!(object instanceof THREE.Mesh)) return;
+        object.geometry.dispose();
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        for (const material of materials) material.dispose();
+      });
+    }
+    this.missionMarkerViews.clear();
   }
 
   private createAmbientActor(actor: AmbientActorState): AmbientActorView {
@@ -510,55 +605,161 @@ export class WorldRenderer implements ChunkSink {
     chunk.group.position.set(offset.x, 0, -offset.y);
   }
 
-  private createCar(): void {
+  private createCar(vehicleId = 'sedan'): void {
+    const definition = getVehicleDefinition(vehicleId);
+    const { width, length, height, wheelbase, track, wheelRadius } = definition.dimensions;
     const bodyMaterial = new THREE.MeshStandardMaterial({
-      color: '#16bd87',
-      roughness: 0.38,
-      metalness: 0.16,
+      color:
+        definition.visual === 'sports-car'
+          ? '#e68a4f'
+          : definition.visual === 'truck'
+            ? '#4b89a4'
+            : definition.visual === 'motorbike'
+              ? '#e0bd58'
+              : '#16bd87',
+      roughness: 0.4,
+      metalness: 0.14,
     });
-    const glassMaterial = new THREE.MeshStandardMaterial({
-      color: '#183c46',
-      roughness: 0.2,
-      metalness: 0.05,
-    });
-    const trimMaterial = new THREE.MeshStandardMaterial({
-      color: '#d9f6ed',
-      roughness: 0.34,
-      metalness: 0.1,
-    });
+    const glassMaterial = new THREE.MeshStandardMaterial({ color: '#183c46', roughness: 0.22 });
+    const trimMaterial = new THREE.MeshStandardMaterial({ color: '#d9f6ed', roughness: 0.38 });
     const tireMaterial = new THREE.MeshStandardMaterial({ color: '#15191a', roughness: 0.92 });
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(width, Math.max(0.28, height * 0.34), length),
+      bodyMaterial,
+    );
+    body.position.y = height * 0.2;
+    this.car.add(body);
+
+    if (definition.visual === 'motorbike') {
+      const tank = new THREE.Mesh(
+        new THREE.BoxGeometry(width * 0.72, height * 0.22, length * 0.28),
+        bodyMaterial,
+      );
+      tank.position.set(0, height * 0.53, length * 0.04);
+      const seat = new THREE.Mesh(
+        new THREE.BoxGeometry(width * 0.48, height * 0.08, length * 0.34),
+        glassMaterial,
+      );
+      seat.position.set(0, height * 0.49, -length * 0.2);
+      this.car.add(tank, seat);
+      for (let index = 0; index < 2; index += 1) {
+        const wheel = new THREE.Group();
+        const tire = new THREE.Mesh(
+          new THREE.CylinderGeometry(wheelRadius, wheelRadius, 0.16, 14),
+          tireMaterial,
+        );
+        tire.rotation.z = Math.PI / 2;
+        wheel.add(tire);
+        this.carWheels.push(wheel);
+        this.car.add(wheel);
+      }
+    } else {
+      if (definition.visual === 'truck') {
+        const cabin = new THREE.Mesh(
+          new THREE.BoxGeometry(width * 0.8, height * 0.48, length * 0.34),
+          glassMaterial,
+        );
+        cabin.position.set(0, height * 0.64, length * 0.26);
+        const cargo = new THREE.Mesh(
+          new THREE.BoxGeometry(width * 0.92, height * 0.38, length * 0.46),
+          bodyMaterial,
+        );
+        cargo.position.set(0, height * 0.53, -length * 0.2);
+        this.car.add(cabin, cargo);
+      } else {
+        const cabinScale = definition.visual === 'sports-car' ? 0.64 : 0.74;
+        const cabinHeight = definition.visual === 'sports-car' ? 0.34 : 0.42;
+        const cabin = new THREE.Mesh(
+          new THREE.BoxGeometry(width * cabinScale, height * cabinHeight, length * 0.43),
+          glassMaterial,
+        );
+        cabin.position.set(0, height * 0.56, -length * 0.035);
+        const roof = new THREE.Mesh(
+          new THREE.BoxGeometry(width * 0.56, height * 0.07, length * 0.23),
+          bodyMaterial,
+        );
+        roof.position.set(
+          0,
+          height * (definition.visual === 'sports-car' ? 0.77 : 0.79),
+          -length * 0.04,
+        );
+        this.car.add(cabin, roof);
+      }
+      for (let index = 0; index < 4; index += 1) {
+        const wheel = new THREE.Group();
+        const tire = new THREE.Mesh(
+          new THREE.CylinderGeometry(wheelRadius, wheelRadius, 0.24, 12),
+          tireMaterial,
+        );
+        tire.rotation.z = Math.PI / 2;
+        const hub = new THREE.Mesh(
+          new THREE.CylinderGeometry(wheelRadius * 0.46, wheelRadius * 0.46, 0.25, 10),
+          trimMaterial,
+        );
+        hub.rotation.z = Math.PI / 2;
+        wheel.add(tire, hub);
+        this.carWheels.push(wheel);
+        this.car.add(wheel);
+      }
+    }
+
+    const dentMaterial = new THREE.MeshStandardMaterial({
+      color: '#303536',
+      roughness: 1,
+      transparent: true,
+      opacity: 0.76,
+    });
+    for (let index = 0; index < 4; index += 1) {
+      const dent = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 5), dentMaterial);
+      dent.scale.set(1.4, 0.2, 0.7);
+      dent.position.set(
+        index % 2 ? width * 0.36 : -width * 0.36,
+        height * 0.25,
+        index < 2 ? length * 0.34 : -length * 0.34,
+      );
+      this.dentMeshes.push(dent);
+      this.car.add(dent);
+    }
     const lightMaterial = new THREE.MeshStandardMaterial({
       color: '#fff1bc',
       emissive: '#d99a3f',
       emissiveIntensity: 0.55,
     });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.52, 3.85), bodyMaterial);
-    body.position.y = 0.02;
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.62, 1.78), glassMaterial);
-    cabin.position.set(0, 0.51, -0.05);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.1, 1.06), bodyMaterial);
-    roof.position.set(0, 0.86, -0.08);
-    const frontTrim = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.12, 0.08), trimMaterial);
-    frontTrim.position.set(0, 0.13, 1.94);
-    const rearTrim = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.1, 0.08), trimMaterial);
-    rearTrim.position.set(0, 0.16, -1.94);
-    const headlight = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 0.06), lightMaterial);
+    const headlight = new THREE.Mesh(
+      new THREE.BoxGeometry(width * 0.16, 0.12, 0.06),
+      lightMaterial,
+    );
     const leftLight = headlight.clone();
-    leftLight.position.set(-0.62, 0.2, 1.96);
+    leftLight.position.set(-width * 0.32, height * 0.28, length * 0.49);
     const rightLight = headlight.clone();
-    rightLight.position.set(0.62, 0.2, 1.96);
-    this.car.add(body, cabin, roof, frontTrim, rearTrim, leftLight, rightLight);
+    rightLight.position.set(width * 0.32, height * 0.28, length * 0.49);
+    this.car.add(leftLight, rightLight);
+    this.carVehicleId = definition.id;
+    void wheelbase;
+    void track;
+  }
 
-    for (let index = 0; index < 4; index += 1) {
-      const wheel = new THREE.Group();
-      const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.24, 12), tireMaterial);
-      tire.rotation.z = Math.PI / 2;
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.25, 10), trimMaterial);
-      hub.rotation.z = Math.PI / 2;
-      wheel.add(tire, hub);
-      this.carWheels.push(wheel);
-      this.car.add(wheel);
+  private ensureCarAppearance(vehicleId: string, damage: number): void {
+    if (vehicleId !== this.carVehicleId) {
+      this.car.traverse((object) => {
+        if (!(object instanceof THREE.Mesh)) return;
+        object.geometry.dispose();
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        for (const material of materials) material.dispose();
+      });
+      this.car.clear();
+      this.carWheels.length = 0;
+      this.dentMeshes.length = 0;
+      this.createCar(vehicleId);
+      this.currentDamage = -1;
     }
+    const boundedDamage = clamp(damage, 0, 100);
+    if (boundedDamage === this.currentDamage) return;
+    this.dentMeshes.forEach((dent, index) => {
+      dent.visible = boundedDamage >= (index + 1) * 16;
+      dent.scale.set(1.4 + boundedDamage * 0.006, 0.2, 0.7 + boundedDamage * 0.003);
+    });
+    this.currentDamage = boundedDamage;
   }
 
   private updateRemotePlayers(
@@ -579,8 +780,13 @@ export class WorldRenderer implements ChunkSink {
 
     for (const { player, position, distance } of candidates) {
       let view = this.remoteCars.get(player.id);
+      const vehicleId = player.car.vehicleId ?? 'sedan';
+      if (view && view.vehicleId !== vehicleId) {
+        this.removeRemoteCar(player.id);
+        view = undefined;
+      }
       if (!view) {
-        view = this.createRemoteCar(player.id, player.handle);
+        view = this.createRemoteCar(player.id, player.handle, vehicleId);
         this.remoteCars.set(player.id, view);
       }
       view.handle = player.handle;
@@ -614,12 +820,16 @@ export class WorldRenderer implements ChunkSink {
     }
   }
 
-  private createRemoteCar(id: string, handle: string): RemoteCarView {
+  private createRemoteCar(id: string, handle: string, vehicleId: string): RemoteCarView {
     const group = new THREE.Group();
+    const visual = getVehicleDefinition(vehicleId).visual;
     const body = new THREE.Mesh(this.remoteBodyGeometry, this.remoteBodyMaterial);
     body.position.y = 0.02;
     const cabin = new THREE.Mesh(this.remoteCabinGeometry, this.remoteCabinMaterial);
     cabin.position.set(0, 0.5, -0.05);
+    if (visual === 'truck') group.scale.set(1.12, 1.2, 1.42);
+    if (visual === 'sports-car') group.scale.set(0.94, 0.82, 1.12);
+    if (visual === 'motorbike') group.scale.set(0.48, 0.8, 0.68);
     group.add(body, cabin);
     this.remoteGroup.add(group);
 
@@ -629,7 +839,7 @@ export class WorldRenderer implements ChunkSink {
     label.textContent = handle;
     label.setAttribute('aria-label', `Nearby driver ${handle}`);
     this.playerLabelLayer.append(label);
-    return { group, label, handle };
+    return { group, label, handle, vehicleId };
   }
 
   private removeRemoteCar(id: string): void {

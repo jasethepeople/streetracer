@@ -169,6 +169,12 @@ export class VehicleAudio {
     return this.preferences.muted;
   }
 
+  setMuted(muted: boolean): void {
+    this.preferences.muted = muted;
+    this.persist();
+    this.applyMasterVolume();
+  }
+
   destroy(): void {
     this.engine?.stop();
     this.engineHarmonic?.stop();

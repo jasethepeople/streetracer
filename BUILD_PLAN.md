@@ -121,10 +121,16 @@
 
 ### Phase 4: Game loop
 
-- [ ] Missions: A→B deliveries, timed races, taxi fares generated from real POIs (shops, restaurants from OSM)
-- [ ] Simple economy: earn money, buy/upgrade cars
-- [ ] Save progress locally (IndexedDB)
-- [ ] Vehicle variety (sedan, truck, bike), community-contributed models
+- [x] OSM-generated deliveries, taxi jobs, time trials, and checkpoint races with visible pickup/checkpoint/destination markers
+- [x] Server-validated mission starts, ordered race checkpoints, time bounds, one-time rewards, area earnings, and per-race leaderboards
+- [x] Earn credits and buy/select a different vehicle; collision damage, paid repairs, and save/restore across server restarts
+- [x] Vehicle variety: procedural sedan, truck, sport coupe, and motorbike with distinct handling; graphics, controls, audio, and English/Spanish menu settings
+- [x] Browser IndexedDB settings/profile cache
+- [ ] Community-contributed 3D vehicle models and performance upgrades
+
+**Status:** The Denver live browser smoke test generated missions from real OSM places, showed the Driver menu/garage/settings (English/Spanish, graphics/controls/audio), and rendered the 3D world. Automated tests cover server mission validation, checkpoint order, persisted rewards, race leaderboards, vehicle purchases, damage/repair, and vehicle switching. The server profile is authoritative and persisted to a single-process JSON file; the browser IndexedDB copy is a cache, not offline progression. The anonymous player ID is in browser local storage and has no account-recovery path. Folder-loaded vehicle mods extend the catalog with validated procedural vehicles (sample pack in `apps/web/public/mods/`); community-contributed 3D models and performance upgrades remain open.
+
+**Plan adjustment:** The original checklist said local IndexedDB progression. Server authority is safer for rewards and leaderboards, so this MVP persists gameplay progress on the server and mirrors it to IndexedDB for local display; settings remain local. The JSON store is deliberately single-process and should be replaced by a transactional shared database before horizontal scaling. Vehicle models remain original procedural geometry; contributed assets and performance upgrades are deferred.
 
 ### Phase 5: Multiplayer and "everyone's game"
 
@@ -132,14 +138,16 @@
 - [x] Nearby players appear as interpolated 3D cars; text chat is rate-limited and length-limited
 - [x] Anonymous handles for the MVP; accounts and OAuth remain deferred
 - [x] Server-simulated traffic, pedestrians, and traffic controls are shared by nearby players in bounded snapshots
-- [ ] **Player-made content layer:** missions, ramps, props, races placed at real coordinates, stored in PostGIS, reviewed by votes/moderation
-- [ ] Federation idea: anyone can run their own server for their region, and a public directory links them
+- [x] Community street races: any player publishes a race from their current street to a searched destination; it is stored server-side, listed for nearby players, and playable as a checkpoint race with its own leaderboard (JSON store for now; PostGIS, ramps, props, and vote moderation remain open)
+- [ ] Player-made props, ramps, and vote-based moderation on top of the race layer
+- [ ] Federation: design recorded in `docs/FEDERATION.md`; the directory service and in-game server browser are not implemented
 
-**Status:** Automated server tests confirm nearby clients receive the same ambient-world snapshot and route results; the 20-client player relay simulation passes. A physical-phone test and public deployment are still outstanding. Plain `ws` was selected over Colyseus because this MVP only needs custom cell interest and validation; the versioned JSON protocol is documented separately for a future Rust implementation.
+**Status:** Automated server tests confirm nearby clients receive the same ambient-world snapshot and route results; the 20-client player relay simulation passes. Players publish street races from the in-game menu, and nearby players see and run them with separate leaderboards. A physical-phone test and public deployment are still outstanding. Plain `ws` was selected over Colyseus because this MVP only needs custom cell interest and validation; the versioned JSON protocol is documented separately for a future Rust implementation.
 
 ### Phase 6: Community and modding
 
-- [ ] Mod API (vehicles, missions, scripts) with sandboxed scripting
+- [x] Vehicle mods: drop a folder with a `manifest.json` under the served `mods/` directory and its vehicles join the garage catalog (server and browser loaders validate ID prefixes, sizes, and folder-name match)
+- [ ] Mod API (missions, scripts) with sandboxed scripting
 - [ ] In-game mission editor
 - [ ] Docs, tutorials, contributor roadmap, translations
 
@@ -175,6 +183,11 @@
 - Map rendering: MapLibre GL JS (BSD)
 - 3D: Three.js (MIT), Physics: Rapier (Apache-2.0)
 
-## What's next: Phase 4 missions and device validation
+## What's next
 
-Build delivery/race/taxi missions on the existing OSM routes. Then test the 3D game and shared traffic on a real phone over Wi-Fi and verify sustained 60 FPS and smooth z14 transitions; the available browser uses SwiftShader and cannot validate phone GPU performance. Before public play, use a production-grade OSM data source, deploy behind HTTPS/WSS, and set `ALLOWED_ORIGINS`.
+The core loop is in: real 3D OSM streets, traffic and pedestrians, missions that pay credits, a garage with purchasable vehicles, damage and repairs, community street races publishable from your own street, folder-loaded vehicle mods, and multiplayer with chat and shared ambient world. The next priorities, in order:
+
+1. **Real-device verification.** Confirm 60 FPS and hitch-free chunk streaming on a physical mid-range phone; the available browser only offers SwiftShader software rendering.
+2. **Production hardening before public play.** Move player profiles and community races from single-process JSON files to a transactional shared database, switch the OSM source to a production-grade one (the current Overpass usage is fine for development but unsuitable for a busy public server), deploy behind HTTPS/WSS, and set `ALLOWED_ORIGINS`.
+3. **Deeper community content.** Player-placed props and ramps, vote-based moderation over published races, and mission/script mods with sandboxing.
+4. **Federation.** Implement the directory service sketched in `docs/FEDERATION.md`, starting with an in-game server URL field (today only the build-time `VITE_MULTIPLAYER_URL` override exists) and a reconnect flow.

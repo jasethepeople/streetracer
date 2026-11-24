@@ -20,6 +20,7 @@ export class InputController {
   private readonly joystick: HTMLElement;
   private readonly knob: HTMLElement;
   private pointerId: number | null = null;
+  private mode: 'keyboard' | 'touch' | 'both' = 'both';
   private readonly keyDownHandler: (event: KeyboardEvent) => void;
   private readonly keyUpHandler: (event: KeyboardEvent) => void;
   private readonly blurHandler: () => void;
@@ -46,15 +47,25 @@ export class InputController {
   }
 
   read(): PlayerInput {
-    const keyboardSteering = Number(this.hasAny(RIGHT_KEYS)) - Number(this.hasAny(LEFT_KEYS));
-    const touchThrottle = Math.max(this.touchVertical, 0);
-    const touchBrake = Math.max(-this.touchVertical, 0);
+    const keyboardEnabled = this.mode !== 'touch';
+    const touchEnabled = this.mode !== 'keyboard';
+    const keyboardSteering = keyboardEnabled
+      ? Number(this.hasAny(RIGHT_KEYS)) - Number(this.hasAny(LEFT_KEYS))
+      : 0;
+    const touchThrottle = touchEnabled ? Math.max(this.touchVertical, 0) : 0;
+    const touchBrake = touchEnabled ? Math.max(-this.touchVertical, 0) : 0;
     return {
-      steer: strongest(this.touchSteering, keyboardSteering),
-      throttle: Math.max(Number(this.hasAny(FORWARD_KEYS)), touchThrottle),
-      brake: Math.max(Number(this.hasAny(BRAKE_KEYS)), touchBrake),
-      handbrake: Number(this.hasAny(HANDBRAKE_KEYS)),
+      steer: strongest(touchEnabled ? this.touchSteering : 0, keyboardSteering),
+      throttle: Math.max(keyboardEnabled ? Number(this.hasAny(FORWARD_KEYS)) : 0, touchThrottle),
+      brake: Math.max(keyboardEnabled ? Number(this.hasAny(BRAKE_KEYS)) : 0, touchBrake),
+      handbrake: keyboardEnabled ? Number(this.hasAny(HANDBRAKE_KEYS)) : 0,
     };
+  }
+
+  setMode(mode: 'keyboard' | 'touch' | 'both'): void {
+    this.mode = mode;
+    this.clearInput();
+    document.body.dataset.controlMode = mode;
   }
 
   destroy(): void {

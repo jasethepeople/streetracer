@@ -15,7 +15,7 @@ import {
 import type { WorldFeature } from '@openstreet-racer/world';
 import type { RapierVehicle } from '@openstreet-racer/vehicle/rapier';
 import { ChunkStreamer } from './chunk-streamer';
-import type { WorldRenderer } from './world-renderer';
+import type { MissionMarker, WorldRenderer } from './world-renderer';
 import type { RemotePlayerRenderState } from './remote-player-store';
 
 export class WorldRuntime {
@@ -72,12 +72,33 @@ export class WorldRuntime {
   snapshot(): CarState {
     return this.vehicle.snapshot();
   }
+  selectVehicle(vehicleId: string): CarState {
+    return this.vehicle.switchVehicle(vehicleId);
+  }
+
+  setDamage(damage: number): CarState {
+    this.vehicle.setDamage(damage);
+    return this.vehicle.snapshot();
+  }
+
+  repair(): CarState {
+    return this.vehicle.repair();
+  }
+
+  setGraphicsQuality(quality: 'low' | 'medium' | 'high'): void {
+    this.renderer.setGraphicsQuality(quality);
+  }
+
   setWorldSnapshot(snapshot: WorldSnapshot): void {
     this.worldSnapshot = snapshot;
   }
 
   setRoute(points: readonly LonLat[] | null): void {
     this.renderer.setRoute(points);
+  }
+
+  setMissionMarkers(markers: readonly MissionMarker[]): void {
+    this.renderer.setMissionMarkers(markers);
   }
 
   updateChunks(location: LonLat): void {
@@ -93,6 +114,7 @@ export class WorldRuntime {
     this.renderer.reset(origin);
     this.worldSnapshot = null;
     this.renderer.setRoute(null);
+    this.renderer.setMissionMarkers([]);
     this.updateChunks(origin);
     return this.vehicle.snapshot();
   }

@@ -38,6 +38,9 @@ importers:
 
   apps/server:
     dependencies:
+      '@openstreet-racer/vehicle':
+        specifier: workspace:*
+        version: link:../../packages/vehicle
       ws:
         specifier: 8.23.0
         version: 8.23.0
