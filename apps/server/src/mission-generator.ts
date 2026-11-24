@@ -44,6 +44,7 @@ export function createCommunityRaceOffer(
   start: LonLat,
   destination: LonLat,
   routePlan: CommunityRoutePlan,
+  maxCheckpoints = 3,
 ): MissionOffer | null {
   const distanceMeters = Math.round(
     routePlan.distanceMeters +
@@ -86,7 +87,7 @@ export function createCommunityRaceOffer(
       location: destination,
     },
     route: samplePoints(route, 24),
-    checkpoints: samplePoints(checkpointPoints, 3),
+    checkpoints: samplePoints(checkpointPoints, maxCheckpoints),
     distanceMeters,
     minimumTimeSeconds: Math.max(10, Math.ceil(routePlan.travelTimeSeconds * 0.45)),
     timeLimitSeconds: Math.max(90, Math.ceil(routePlan.travelTimeSeconds * 2.2 + 45)),
