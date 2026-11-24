@@ -242,6 +242,7 @@ function evaluate(node: Node, context: ModScriptContext, state: EvalState, depth
   if (node.kind === 'string') return node.value;
   if (node.kind === 'symbol') return readGetter(node.name, context);
   const head = node.elements[0]!;
+  if (head.kind !== 'symbol') throw new ModScriptError('Lists must start with a form name.');
   const name = head.name;
   switch (name) {
     case 'if': {
