@@ -109,7 +109,7 @@ export class OsmDataSource {
         latitude: (safeBounds.south + safeBounds.north) / 2,
       });
     const key = createHash('sha256')
-      .update(`${endpoint}:${boundsKey(safeBounds)}`)
+      .update(`v2:${endpoint}:${boundsKey(safeBounds)}`)
       .digest('hex');
     const memoryHit = this.getMemory(key);
     if (memoryHit) return memoryHit;
@@ -324,7 +324,19 @@ export function defaultOverpassEndpoint(location: {
 export function buildOverpassQuery(bounds: GeoBounds): string {
   const safe = validateBounds(bounds);
   const bbox = `${safe.south.toFixed(6)},${safe.west.toFixed(6)},${safe.north.toFixed(6)},${safe.east.toFixed(6)}`;
-  return `[out:json][timeout:25][maxsize:16777216];(way["highway"](${bbox});node["highway"~"^(traffic_signals|stop|crossing)$"](${bbox}););(._;>;);out body;`;
+  const amenity =
+    'restaurant|cafe|fast_food|pub|bar|school|college|university|kindergarten|hospital|clinic|pharmacy|bank|fuel|marketplace';
+  const leisure = 'park|playground|sports_centre';
+  const tourism = 'museum|attraction';
+  const placeQueries = ['node', 'way', 'relation']
+    .flatMap((type) => [
+      `${type}["shop"](${bbox});`,
+      `${type}["amenity"~"^(${amenity})$"](${bbox});`,
+      `${type}["leisure"~"^(${leisure})$"](${bbox});`,
+      `${type}["tourism"~"^(${tourism})$"](${bbox});`,
+    ])
+    .join('');
+  return `[out:json][timeout:25][maxsize:16777216];(way["highway"](${bbox});node["highway"~"^(traffic_signals|stop|crossing)$"](${bbox});${placeQueries});(._;>;>;);out body;`;
 }
 
 function validateBounds(bounds: GeoBounds): GeoBounds {
@@ -435,6 +447,27 @@ function parseElements(payload: unknown): readonly OsmElement[] {
         (node): node is number | string => typeof node === 'number' || typeof node === 'string',
       );
       if (nodes.length >= 2) elements.push({ type: 'way', id, nodes, tags });
+    } else if (element.type === 'relation' && Array.isArray(element.members)) {
+      const members = element.members.flatMap(
+        (member): { type: 'node' | 'way' | 'relation'; ref: number | string; role?: string }[] => {
+          if (!member || typeof member !== 'object') return [];
+          const value = member as Record<string, unknown>;
+          if (
+            (value.type !== 'node' && value.type !== 'way' && value.type !== 'relation') ||
+            (typeof value.ref !== 'number' && typeof value.ref !== 'string')
+          ) {
+            return [];
+          }
+          return [
+            {
+              type: value.type,
+              ref: value.ref,
+              ...(typeof value.role === 'string' ? { role: value.role } : {}),
+            },
+          ];
+        },
+      );
+      if (members.length) elements.push({ type: 'relation', id, members, tags });
     }
   }
   return elements;

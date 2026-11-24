@@ -28,6 +28,8 @@ export interface WheelState {
 
 export interface CarState {
   readonly id: string;
+  readonly vehicleId?: string;
+  readonly damage?: number;
   readonly position: Readonly<Point2>;
   readonly velocity: Readonly<Point2>;
   readonly altitudeMeters: number;
@@ -44,3 +46,4 @@ export interface GameState {
   readonly missingRoadSamples: number;
 }
 export * from './protocol';
+export * from './progression';

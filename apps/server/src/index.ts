@@ -13,6 +13,7 @@ import {
   MAX_CONNECTIONS,
   MAX_MESSAGE_BYTES,
   MAX_PLAYERS_PER_CELL,
+  MAX_ROUTE_DISTANCE_METERS,
   MAX_RELAYED_PLAYERS,
   MAX_STATE_MESSAGES_PER_SECOND,
   MAX_WORLD_ACTORS,
@@ -23,17 +24,26 @@ import {
   RELOCATION_WINDOW_MS,
   ROUTE_WINDOW_MS,
   ROUTES_PER_WINDOW,
+  ROOM_TILE_ZOOM,
   SERVER_BROADCAST_INTERVAL_MS,
   type ClientMessage,
+  type MissionOffer,
   type NetworkCarState,
   type PublicPlayerState,
   type ServerMessage,
   type WorldSnapshot,
 } from '@openstreet-racer/shared';
+import { getVehicleDefinition, isVehicleId } from '@openstreet-racer/vehicle/catalog';
+import { haversineMeters, tileCellAt } from '@openstreet-racer/world';
+
 import { AmbientWorld, type AmbientWorldService } from './ambient-world';
 import { InterestManager } from './interest';
 import { OsmDataSource } from './osm-data';
 import { limitTeleportDistance, parseClientMessage, publicPlayer } from './validation';
+import { PlayerStore } from './player-store';
+import { createCommunityRaceOffer } from './mission-generator';
+import { CommunityRaceStore } from './community-race-store';
+import { loadVehicleMods } from './mod-loader';
 
 const MAX_INVALID_MESSAGES = 3;
 const MAX_SERVER_BUFFERED_BYTES = 256 * 1024;
@@ -42,6 +52,17 @@ const IDLE_TIMEOUT_MS = 45_000;
 const KEEPALIVE_INTERVAL_MS = 15_000;
 const DEFAULT_PORT = 3001;
 const AMBIENT_UPDATE_INTERVAL_MS = 500;
+const MISSION_REQUEST_WINDOW_MS = 60_000;
+const MISSION_REQUESTS_PER_WINDOW = 6;
+const DAMAGE_REPORT_WINDOW_MS = 1_000;
+const REPAIR_COST_CENTS_PER_DAMAGE = 25;
+const MISSION_EXPIRY_MS = 30 * 60_000;
+const PICKUP_RADIUS_METERS = 45;
+const FINISH_RADIUS_METERS = 45;
+const CHECKPOINT_RADIUS_METERS = 55;
+const MAX_DAMAGE_INCREASE_PER_REPORT = 20;
+const RACE_CREATE_WINDOW_MS = 60_000;
+const RACES_PER_WINDOW = 2;
 const SERVER_DIRECTORY = fileURLToPath(new URL('.', import.meta.url));
 const DEFAULT_WEB_ROOT = resolve(SERVER_DIRECTORY, '../../web/dist');
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -64,12 +85,18 @@ export interface GameServerOptions {
   readonly allowedOrigins?: readonly string[];
   readonly now?: () => number;
   readonly ambientWorld?: AmbientWorldService | null;
+  readonly playerStore?: PlayerStore;
+  readonly communityRaceStore?: CommunityRaceStore;
 }
 
 interface Session {
   readonly id: string;
   readonly socket: WebSocket;
   handle: string;
+  joining: boolean;
+  anonymousPlayerId: string;
+  selectedVehicleId: string;
+  missionOffers: Map<string, MissionOffer>;
   car: NetworkCarState;
   lastSeenAt: number;
   lastStateAt: number;
@@ -79,7 +106,11 @@ interface Session {
   chatTimes: number[];
   relocationTimes: number[];
   routeTimes: number[];
+  missionTimes: number[];
+  raceTimes: number[];
+  damageTimes: number[];
   messageTimes: number[];
+  actionQueue: Promise<void>;
   lastWorldAt: number;
 }
 
@@ -94,8 +125,11 @@ export function createGameServer(options: GameServerOptions = {}) {
       ? new AmbientWorld(new OsmDataSource())
       : options.ambientWorld;
   const interest = new InterestManager(INTEREST_RADIUS_CELLS, MAX_PLAYERS_PER_CELL);
+  const playerStore = options.playerStore ?? new PlayerStore();
+  const communityRaceStore = options.communityRaceStore ?? new CommunityRaceStore();
   const sessions = new Map<string, Session>();
   const socketSessions = new Map<WebSocket, Session>();
+  const playerActionQueues = new Map<string, Promise<void>>();
   const dirtyStates = new Set<string>();
   const httpServer = createServer((request, response) => {
     void handleHttp(request, response, webRoot, sessions.size, interest.getCellCount());
@@ -132,6 +166,10 @@ export function createGameServer(options: GameServerOptions = {}) {
       id: randomUUID(),
       socket,
       handle: '',
+      joining: false,
+      anonymousPlayerId: randomUUID(),
+      selectedVehicleId: 'sedan',
+      missionOffers: new Map(),
       car: fallbackCar(),
       lastSeenAt: timestamp,
       lastStateAt: timestamp,
@@ -141,7 +179,11 @@ export function createGameServer(options: GameServerOptions = {}) {
       chatTimes: [],
       relocationTimes: [],
       routeTimes: [],
+      missionTimes: [],
+      raceTimes: [],
+      damageTimes: [],
       messageTimes: [],
+      actionQueue: Promise.resolve(),
       lastWorldAt: 0,
     };
     socketSessions.set(socket, session);
@@ -182,7 +224,18 @@ export function createGameServer(options: GameServerOptions = {}) {
         invalid(session, 'HELLO_REQUIRED', 'Send a hello message before joining.');
         return;
       }
-      join(session, message, timestamp);
+      if (session.joining) {
+        invalid(session, 'JOIN_IN_PROGRESS', 'Player data is still loading.');
+        return;
+      }
+      session.joining = true;
+      void join(session, message, timestamp).catch(() => {
+        send(
+          session.socket,
+          errorMessage('PLAYER_DATA_UNAVAILABLE', 'Player data could not be loaded.'),
+        );
+        session.socket.close(1011, 'Player data unavailable');
+      });
       return;
     }
     if (message.type === 'hello') {
@@ -211,16 +264,46 @@ export function createGameServer(options: GameServerOptions = {}) {
       case 'route':
         requestRoute(session, message, timestamp);
         break;
+      case 'missions-request':
+        requestMissions(session, timestamp);
+        break;
+      case 'race-create':
+        queueSessionAction(session, () => handleRaceCreate(session, message, timestamp));
+        break;
+      case 'mission-action':
+        queueSessionAction(session, () => handleMissionAction(session, message, timestamp));
+        break;
+      case 'garage-action':
+        queueSessionAction(session, () => handleGarageAction(session, message));
+        break;
+      case 'leaderboard-request':
+        queueSessionAction(session, () => handleLeaderboardRequest(session, message));
+        break;
+      case 'damage-report':
+        queueSessionAction(session, () => handleDamageReport(session, message, timestamp));
+        break;
     }
   }
 
-  function join(
+  async function join(
     session: Session,
     message: Extract<ClientMessage, { type: 'hello' }>,
     timestamp: number,
-  ): void {
+  ): Promise<void> {
     session.handle = message.handle || `Driver-${session.id.slice(0, 5)}`;
-    session.car = message.car;
+    session.anonymousPlayerId = message.anonymousPlayerId ?? session.anonymousPlayerId;
+    let profile = await playerStore.getOrCreate(session.anonymousPlayerId, session.handle);
+    if (profile.activeMission && timestamp - profile.activeMission.acceptedAtMs > 30 * 60_000) {
+      profile = await playerStore.updateProfile(
+        session.anonymousPlayerId,
+        (current) => ({ ...current, activeMission: null }),
+        session.handle,
+      );
+    }
+    if (!socketSessions.has(session.socket) || session.socket.readyState !== WebSocket.OPEN) return;
+    session.joining = false;
+    session.selectedVehicleId = profile.selectedVehicleId;
+    session.car = { ...message.car, vehicleId: session.selectedVehicleId };
     session.lastStateAt = timestamp;
     sessions.set(session.id, session);
     const delta = interest.update(session.id, session.car.position);
@@ -240,6 +323,7 @@ export function createGameServer(options: GameServerOptions = {}) {
       playerId: session.id,
       handle: session.handle,
       serverTimeMs: timestamp,
+      profile,
     });
     sendRoster(session);
     for (const peerId of limitedPeers(session.id)) {
@@ -261,7 +345,11 @@ export function createGameServer(options: GameServerOptions = {}) {
     }
     const elapsedSeconds = Math.max(0.05, (timestamp - session.lastStateAt) / 1_000);
     const previousCar = session.car;
-    session.car = limitTeleportDistance(message.car, previousCar, elapsedSeconds);
+    session.car = limitTeleportDistance(
+      { ...message.car, vehicleId: session.selectedVehicleId },
+      previousCar,
+      elapsedSeconds,
+    );
     if (!refreshInterest(session, previousCar)) return;
     session.lastSequence = message.seq;
     session.lastStateAt = timestamp;
@@ -281,7 +369,7 @@ export function createGameServer(options: GameServerOptions = {}) {
       return;
     }
     const previousCar = session.car;
-    session.car = message.car;
+    session.car = { ...message.car, vehicleId: session.selectedVehicleId };
     if (!refreshInterest(session, previousCar)) return;
     session.lastSequence = message.seq;
     session.lastStateAt = timestamp;
@@ -435,6 +523,472 @@ export function createGameServer(options: GameServerOptions = {}) {
       });
   }
 
+  function queueSessionAction(session: Session, action: () => Promise<void>): void {
+    const playerId = session.anonymousPlayerId;
+    const previous = playerActionQueues.get(playerId) ?? Promise.resolve();
+    let release!: () => void;
+    const lock = new Promise<void>((resolveQueue) => {
+      release = resolveQueue;
+    });
+    playerActionQueues.set(playerId, lock);
+    session.actionQueue = session.actionQueue
+      .catch(() => undefined)
+      .then(async () => {
+        await previous.catch(() => undefined);
+        try {
+          if (sessions.has(session.id)) await action();
+        } finally {
+          release();
+          if (playerActionQueues.get(playerId) === lock) playerActionQueues.delete(playerId);
+        }
+      })
+      .catch(() => {
+        if (sessions.has(session.id)) {
+          send(
+            session.socket,
+            errorMessage('PLAYER_DATA_UNAVAILABLE', 'Progress could not be saved.'),
+          );
+        }
+      });
+  }
+
+  async function handleRaceCreate(
+    session: Session,
+    message: Extract<ClientMessage, { type: 'race-create' }>,
+    timestamp: number,
+  ): Promise<void> {
+    if (!takeWindow(session.raceTimes, timestamp, RACE_CREATE_WINDOW_MS, RACES_PER_WINDOW)) {
+      send(session.socket, errorMessage('RACE_RATE_LIMIT', 'Wait before publishing another race.'));
+      return;
+    }
+    if (!ambientWorld) {
+      send(session.socket, errorMessage('RACE_UNAVAILABLE', 'Road data is unavailable right now.'));
+      return;
+    }
+    const directDistance = haversineMeters(session.car.position, message.destination);
+    if (directDistance < 300 || directDistance > MAX_ROUTE_DISTANCE_METERS) {
+      send(
+        session.socket,
+        errorMessage('RACE_DISTANCE', 'Choose a destination 300 m to 7 km away.'),
+      );
+      return;
+    }
+    let routePlan: Awaited<ReturnType<AmbientWorldService['findRoute']>>;
+    try {
+      routePlan = await ambientWorld.findRoute(session.car.position, message.destination);
+    } catch {
+      send(session.socket, errorMessage('RACE_ROUTE_FAILED', 'No drivable route was found.'));
+      return;
+    }
+    if (!sessions.has(session.id)) return;
+    const offer = createCommunityRaceOffer(
+      `community-race-${randomUUID()}`,
+      message.title,
+      session.handle,
+      session.car.position,
+      message.destination,
+      routePlan,
+    );
+    if (!offer) {
+      send(
+        session.socket,
+        errorMessage('RACE_DISTANCE', 'The routed race must be 300 m to 7 km long.'),
+      );
+      return;
+    }
+    try {
+      const created = await communityRaceStore.create(offer);
+      session.missionOffers.set(created.id, created);
+      send(session.socket, { version: PROTOCOL_VERSION, type: 'race-created', offer: created });
+      const [profile, offers] = await Promise.all([
+        playerStore.getOrCreate(session.anonymousPlayerId, session.handle),
+        loadMissionOffers(session.car.position),
+      ]);
+      if (!sessions.has(session.id)) return;
+      session.missionOffers = new Map(offers.map((candidate) => [candidate.id, candidate]));
+      send(session.socket, {
+        version: PROTOCOL_VERSION,
+        type: 'missions',
+        offers,
+        activeMission: profile.activeMission,
+      });
+    } catch {
+      send(session.socket, errorMessage('RACE_SAVE_FAILED', 'Race could not be published.'));
+    }
+  }
+
+  function requestMissions(session: Session, timestamp: number): void {
+    if (
+      !takeWindow(
+        session.missionTimes,
+        timestamp,
+        MISSION_REQUEST_WINDOW_MS,
+        MISSION_REQUESTS_PER_WINDOW,
+      )
+    ) {
+      send(
+        session.socket,
+        errorMessage('MISSION_RATE_LIMIT', 'Please wait before refreshing missions.'),
+      );
+      return;
+    }
+    void loadMissionOffers(session.car.position)
+      .then(async (offers) => {
+        if (!sessions.has(session.id)) return;
+        session.missionOffers = new Map(offers.map((offer) => [offer.id, offer]));
+        const profile = await playerStore.getOrCreate(session.anonymousPlayerId, session.handle);
+        send(session.socket, {
+          version: PROTOCOL_VERSION,
+          type: 'missions',
+          offers,
+          activeMission: profile.activeMission,
+        });
+      })
+      .catch(() => {
+        if (!sessions.has(session.id)) return;
+        send(
+          session.socket,
+          errorMessage('MISSIONS_UNAVAILABLE', 'Real-world missions are unavailable right now.'),
+        );
+      });
+  }
+
+  async function loadMissionOffers(location: {
+    longitude: number;
+    latitude: number;
+  }): Promise<readonly MissionOffer[]> {
+    const [regularOffers, communityOffers] = await Promise.all([
+      ambientWorld?.getMissionOffers(location) ?? Promise.resolve([]),
+      communityRaceStore.listNearby(location),
+    ]);
+    return [...regularOffers, ...communityOffers].slice(0, 32);
+  }
+
+  async function handleMissionAction(
+    session: Session,
+    message: Extract<ClientMessage, { type: 'mission-action' }>,
+    timestamp: number,
+  ): Promise<void> {
+    let profile = await playerStore.getOrCreate(session.anonymousPlayerId, session.handle);
+    if (message.action === 'accept') {
+      const offer = session.missionOffers.get(message.missionId);
+      if (!offer) {
+        send(
+          session.socket,
+          errorMessage('MISSION_NOT_FOUND', 'Refresh the mission list and try again.'),
+        );
+        return;
+      }
+      const acceptance = await playerStore.acceptMission(
+        session.anonymousPlayerId,
+        session.handle,
+        offer,
+        timestamp,
+      );
+      if (acceptance.status === 'active') {
+        send(
+          session.socket,
+          errorMessage('MISSION_ACTIVE', 'Finish or abandon your current mission first.'),
+        );
+        return;
+      }
+      if (acceptance.status === 'completed') {
+        send(
+          session.socket,
+          errorMessage('MISSION_COMPLETED', 'You already completed this mission today.'),
+        );
+        return;
+      }
+      profile = acceptance.profile;
+      sendProgress(session, profile);
+      sendMissions(session, profile);
+      return;
+    }
+
+    const active = profile.activeMission;
+    if (!active || active.offer.id !== message.missionId) {
+      send(session.socket, errorMessage('MISSION_NOT_ACTIVE', 'That mission is not active.'));
+      return;
+    }
+    if (timestamp - active.acceptedAtMs > MISSION_EXPIRY_MS) {
+      profile = await playerStore.updateProfile(
+        session.anonymousPlayerId,
+        (current) => ({ ...current, activeMission: null }),
+        session.handle,
+      );
+      sendProgress(session, profile);
+      send(
+        session.socket,
+        errorMessage('MISSION_EXPIRED', 'That mission expired. Choose another one.'),
+      );
+      return;
+    }
+    if (message.action === 'abandon') {
+      profile = await playerStore.updateProfile(
+        session.anonymousPlayerId,
+        (current) => ({ ...current, activeMission: null }),
+        session.handle,
+      );
+      sendProgress(session, profile);
+      sendMissions(session, profile);
+      return;
+    }
+    if (message.action === 'start') {
+      if (active.startedAtMs !== null) {
+        send(session.socket, errorMessage('MISSION_STARTED', 'This mission is already underway.'));
+        return;
+      }
+      if (
+        haversineMeters(session.car.position, active.offer.pickup.location) > PICKUP_RADIUS_METERS
+      ) {
+        send(
+          session.socket,
+          errorMessage('PICKUP_TOO_FAR', 'Drive to the pickup marker to start.'),
+        );
+        return;
+      }
+      profile = await playerStore.updateProfile(
+        session.anonymousPlayerId,
+        (current) => ({
+          ...current,
+          activeMission: current.activeMission
+            ? { ...current.activeMission, startedAtMs: timestamp, nextCheckpointIndex: 0 }
+            : null,
+        }),
+        session.handle,
+      );
+      sendProgress(session, profile);
+      return;
+    }
+    if (active.startedAtMs === null) {
+      send(
+        session.socket,
+        errorMessage('MISSION_NOT_STARTED', 'Drive to the pickup marker first.'),
+      );
+      return;
+    }
+    if (message.action === 'checkpoint') {
+      const checkpointIndex = message.checkpointIndex;
+      const checkpoint = active.offer.checkpoints[active.nextCheckpointIndex];
+      if (
+        (active.offer.kind !== 'time-trial' && active.offer.kind !== 'checkpoint-race') ||
+        checkpointIndex !== active.nextCheckpointIndex ||
+        !checkpoint ||
+        haversineMeters(session.car.position, checkpoint) > CHECKPOINT_RADIUS_METERS
+      ) {
+        send(
+          session.socket,
+          errorMessage('CHECKPOINT_ORDER', 'Reach the next checkpoint in order.'),
+        );
+        return;
+      }
+      profile = await playerStore.updateProfile(
+        session.anonymousPlayerId,
+        (current) => ({
+          ...current,
+          activeMission: current.activeMission
+            ? {
+                ...current.activeMission,
+                nextCheckpointIndex: current.activeMission.nextCheckpointIndex + 1,
+              }
+            : null,
+        }),
+        session.handle,
+      );
+      sendProgress(session, profile);
+      return;
+    }
+
+    if (active.nextCheckpointIndex < active.offer.checkpoints.length) {
+      send(
+        session.socket,
+        errorMessage('CHECKPOINTS_REMAINING', 'Reach every checkpoint before finishing.'),
+      );
+      return;
+    }
+    if (
+      haversineMeters(session.car.position, active.offer.destination.location) >
+      FINISH_RADIUS_METERS
+    ) {
+      send(
+        session.socket,
+        errorMessage('FINISH_TOO_FAR', 'Drive to the destination marker to finish.'),
+      );
+      return;
+    }
+    const durationSeconds = Math.max(0, (timestamp - active.startedAtMs) / 1_000);
+    if (durationSeconds < active.offer.minimumTimeSeconds) {
+      send(session.socket, errorMessage('TIME_TOO_FAST', 'That finish was too fast to record.'));
+      return;
+    }
+    if (durationSeconds > active.offer.timeLimitSeconds) {
+      profile = await playerStore.updateProfile(
+        session.anonymousPlayerId,
+        (current) => ({ ...current, activeMission: null }),
+        session.handle,
+      );
+      sendProgress(session, profile);
+      send(
+        session.socket,
+        errorMessage('MISSION_TIMEOUT', 'Time ran out. Choose another mission.'),
+      );
+      return;
+    }
+    const completed = await playerStore.recordMissionCompletion(
+      session.anonymousPlayerId,
+      session.handle,
+      active.offer,
+      durationSeconds,
+      timestamp,
+    );
+    if (!completed) {
+      send(
+        session.socket,
+        errorMessage('MISSION_COMPLETED', 'This mission has already been recorded.'),
+      );
+      return;
+    }
+    sendProgress(session, completed);
+    const raceId =
+      active.offer.kind === 'time-trial' || active.offer.kind === 'checkpoint-race'
+        ? active.offer.id
+        : null;
+    const snapshot = await playerStore.getLeaderboard(active.offer.areaKey, raceId);
+    send(session.socket, { version: PROTOCOL_VERSION, type: 'leaderboard', snapshot });
+  }
+
+  async function handleGarageAction(
+    session: Session,
+    message: Extract<ClientMessage, { type: 'garage-action' }>,
+  ): Promise<void> {
+    let profile = await playerStore.getOrCreate(session.anonymousPlayerId, session.handle);
+    if (message.action === 'repair') {
+      const cost = Math.ceil(profile.damage * REPAIR_COST_CENTS_PER_DAMAGE);
+      if (cost === 0) {
+        send(
+          session.socket,
+          errorMessage('NO_REPAIR_NEEDED', 'Your vehicle is already in good condition.'),
+        );
+        return;
+      }
+      if (profile.balanceCents < cost) {
+        send(
+          session.socket,
+          errorMessage('NOT_ENOUGH_MONEY', 'You need more money to repair this vehicle.'),
+        );
+        return;
+      }
+      profile = await playerStore.updateProfile(
+        session.anonymousPlayerId,
+        (current) => ({
+          ...current,
+          balanceCents: current.balanceCents - cost,
+          damage: 0,
+        }),
+        session.handle,
+      );
+    } else {
+      const vehicleId = message.vehicleId;
+      if (!vehicleId || !isVehicleId(vehicleId)) {
+        send(
+          session.socket,
+          errorMessage('VEHICLE_NOT_FOUND', 'That vehicle is not in the catalog.'),
+        );
+        return;
+      }
+      const vehicle = getVehicleDefinition(vehicleId);
+      if (message.action === 'buy') {
+        if (profile.ownedVehicleIds.includes(vehicleId)) {
+          send(session.socket, errorMessage('VEHICLE_OWNED', 'You already own that vehicle.'));
+          return;
+        }
+        if (profile.balanceCents < vehicle.costCents) {
+          send(
+            session.socket,
+            errorMessage('NOT_ENOUGH_MONEY', 'Earn more mission money to buy that vehicle.'),
+          );
+          return;
+        }
+        profile = await playerStore.updateProfile(
+          session.anonymousPlayerId,
+          (current) => ({
+            ...current,
+            balanceCents: current.balanceCents - vehicle.costCents,
+            ownedVehicleIds: [...current.ownedVehicleIds, vehicleId],
+          }),
+          session.handle,
+        );
+      } else {
+        if (!profile.ownedVehicleIds.includes(vehicleId)) {
+          send(
+            session.socket,
+            errorMessage('VEHICLE_NOT_OWNED', 'Buy that vehicle before selecting it.'),
+          );
+          return;
+        }
+        profile = await playerStore.updateProfile(
+          session.anonymousPlayerId,
+          (current) => ({ ...current, selectedVehicleId: vehicleId }),
+          session.handle,
+        );
+        session.selectedVehicleId = vehicleId;
+        session.car = { ...session.car, vehicleId };
+        dirtyStates.add(session.id);
+      }
+    }
+    session.selectedVehicleId = profile.selectedVehicleId;
+    session.car = { ...session.car, vehicleId: profile.selectedVehicleId };
+    sendProgress(session, profile);
+  }
+
+  async function handleDamageReport(
+    session: Session,
+    message: Extract<ClientMessage, { type: 'damage-report' }>,
+    timestamp: number,
+  ): Promise<void> {
+    if (!takeWindow(session.damageTimes, timestamp, DAMAGE_REPORT_WINDOW_MS, 1)) return;
+    const profile = await playerStore.getOrCreate(session.anonymousPlayerId, session.handle);
+    if (message.damage <= profile.damage) return;
+    const acceptedDamage = Math.min(
+      message.damage,
+      profile.damage + MAX_DAMAGE_INCREASE_PER_REPORT,
+    );
+    const updated = await playerStore.updateProfile(
+      session.anonymousPlayerId,
+      (current) => ({ ...current, damage: Math.max(current.damage, acceptedDamage) }),
+      session.handle,
+    );
+    sendProgress(session, updated);
+  }
+
+  async function handleLeaderboardRequest(
+    session: Session,
+    message: Extract<ClientMessage, { type: 'leaderboard-request' }>,
+  ): Promise<void> {
+    const areaKey = tileCellAt(session.car.position, ROOM_TILE_ZOOM).key;
+    const snapshot = await playerStore.getLeaderboard(areaKey, message.raceId ?? null);
+    send(session.socket, { version: PROTOCOL_VERSION, type: 'leaderboard', snapshot });
+  }
+
+  function sendProgress(
+    session: Session,
+    profile: import('@openstreet-racer/shared').PlayerProfile,
+  ): void {
+    send(session.socket, { version: PROTOCOL_VERSION, type: 'progress', profile });
+  }
+
+  function sendMissions(
+    session: Session,
+    profile: import('@openstreet-racer/shared').PlayerProfile,
+  ): void {
+    send(session.socket, {
+      version: PROTOCOL_VERSION,
+      type: 'missions',
+      offers: [...session.missionOffers.values()],
+      activeMission: profile.activeMission,
+    });
+  }
+
   function sendRouteFailure(session: Session, requestId: number, message: string): void {
     send(session.socket, {
       version: PROTOCOL_VERSION,
@@ -541,6 +1095,8 @@ export function createGameServer(options: GameServerOptions = {}) {
   }
 
   async function listen(): Promise<{ host: string; port: number }> {
+    await loadVehicleMods(resolve(webRoot, 'mods'));
+    await loadVehicleMods(resolve(SERVER_DIRECTORY, '../../web/public/mods'));
     await new Promise<void>((resolveListen, rejectListen) => {
       httpServer.once('error', rejectListen);
       httpServer.listen(port, host, () => {
@@ -568,6 +1124,7 @@ export function createGameServer(options: GameServerOptions = {}) {
         httpServer.close(() => resolveClose());
       });
     });
+    await Promise.all([playerStore.close(), communityRaceStore.close()]);
   }
 
   return {

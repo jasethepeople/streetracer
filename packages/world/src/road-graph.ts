@@ -1,7 +1,7 @@
 import type { LonLat, Point2 } from '@openstreet-racer/shared';
 import { haversineMeters, lonLatToLocalMeters } from './geo';
 
-export type OsmElement = OsmNodeElement | OsmWayElement;
+export type OsmElement = OsmNodeElement | OsmWayElement | OsmRelationElement;
 
 export interface OsmNodeElement {
   readonly type: 'node';
@@ -15,6 +15,19 @@ export interface OsmWayElement {
   readonly type: 'way';
   readonly id: number | string;
   readonly nodes: readonly (number | string)[];
+  readonly tags?: Readonly<Record<string, string | undefined>>;
+}
+
+export interface OsmRelationMember {
+  readonly type: 'node' | 'way' | 'relation';
+  readonly ref: number | string;
+  readonly role?: string;
+}
+
+export interface OsmRelationElement {
+  readonly type: 'relation';
+  readonly id: number | string;
+  readonly members: readonly OsmRelationMember[];
   readonly tags?: Readonly<Record<string, string | undefined>>;
 }
 
@@ -92,7 +105,7 @@ export function buildRoadGraph(
       if (Number.isFinite(element.lat) && Number.isFinite(element.lon)) {
         osmNodes.set(String(element.id), element);
       }
-    } else {
+    } else if (element.type === 'way') {
       wayElements.set(String(element.id), element);
     }
   }

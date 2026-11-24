@@ -1,4 +1,10 @@
 import type { LonLat } from './index';
+import type {
+  ActiveMission,
+  LeaderboardSnapshot,
+  MissionOffer,
+  PlayerProfile,
+} from './progression';
 
 export const PROTOCOL_VERSION = 1 as const;
 export const ROOM_TILE_ZOOM = 14;
@@ -32,6 +38,7 @@ export const ROUTE_WINDOW_MS = 60_000;
 export const ROUTES_PER_WINDOW = 2;
 
 export interface NetworkCarState {
+  readonly vehicleId?: string;
   readonly position: Readonly<LonLat>;
   readonly altitudeMeters: number;
   readonly velocity: Readonly<{
@@ -98,6 +105,7 @@ export type ClientMessage =
       readonly version: 1;
       readonly type: 'hello';
       readonly handle: string;
+      readonly anonymousPlayerId?: string;
       readonly car: NetworkCarState;
     }
   | {
@@ -119,6 +127,32 @@ export type ClientMessage =
       readonly type: 'route';
       readonly requestId: number;
       readonly destination: Readonly<LonLat>;
+    }
+  | { readonly version: 1; readonly type: 'missions-request' }
+  | {
+      readonly version: 1;
+      readonly type: 'mission-action';
+      readonly action: 'accept' | 'start' | 'checkpoint' | 'complete' | 'abandon';
+      readonly missionId: string;
+      readonly checkpointIndex?: number;
+    }
+  | {
+      readonly version: 1;
+      readonly type: 'garage-action';
+      readonly action: 'buy' | 'select' | 'repair';
+      readonly vehicleId?: string;
+    }
+  | {
+      readonly version: 1;
+      readonly type: 'leaderboard-request';
+      readonly raceId?: string;
+    }
+  | { readonly version: 1; readonly type: 'damage-report'; readonly damage: number }
+  | {
+      readonly version: 1;
+      readonly type: 'race-create';
+      readonly title: string;
+      readonly destination: Readonly<LonLat>;
     };
 
 export type ServerMessage =
@@ -128,6 +162,7 @@ export type ServerMessage =
       readonly playerId: string;
       readonly handle: string;
       readonly serverTimeMs: number;
+      readonly profile: PlayerProfile;
     }
   | {
       readonly version: 1;
@@ -166,6 +201,15 @@ export type ServerMessage =
       readonly type: 'route-result';
       readonly result: RouteResult | RouteFailure;
     }
+  | {
+      readonly version: 1;
+      readonly type: 'missions';
+      readonly offers: readonly MissionOffer[];
+      readonly activeMission: ActiveMission | null;
+    }
+  | { readonly version: 1; readonly type: 'progress'; readonly profile: PlayerProfile }
+  | { readonly version: 1; readonly type: 'leaderboard'; readonly snapshot: LeaderboardSnapshot }
+  | { readonly version: 1; readonly type: 'race-created'; readonly offer: MissionOffer }
   | {
       readonly version: 1;
       readonly type: 'error';

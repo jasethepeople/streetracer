@@ -15,6 +15,8 @@ import {
 } from '@openstreet-racer/shared';
 import { localMetersToLonLat, lonLatToLocalMeters } from '@openstreet-racer/world';
 
+const MAX_RACE_TITLE_CHARACTERS = 48;
+
 export type MessageParseResult =
   | { readonly ok: true; readonly message: ClientMessage }
   | { readonly ok: false; readonly code: string; readonly message: string };
@@ -39,10 +41,22 @@ export function parseClientMessage(text: string): MessageParseResult {
       if (typeof parsed.handle !== 'string')
         return failure('INVALID_HANDLE', 'Handle must be text.');
       const car = parseCarState(parsed.car);
-      if (!car) return failure('INVALID_STATE', 'Initial car state contains invalid fields.');
+      const anonymousPlayerId =
+        parsed.anonymousPlayerId === undefined
+          ? undefined
+          : parseAnonymousPlayerId(parsed.anonymousPlayerId);
+      if (!car || (parsed.anonymousPlayerId !== undefined && !anonymousPlayerId)) {
+        return failure('INVALID_STATE', 'Initial player data contains invalid fields.');
+      }
       return {
         ok: true,
-        message: { version: 1, type: 'hello', handle: sanitizeHandle(parsed.handle), car },
+        message: {
+          version: 1,
+          type: 'hello',
+          handle: sanitizeHandle(parsed.handle),
+          ...(anonymousPlayerId ? { anonymousPlayerId } : {}),
+          car,
+        },
       };
     }
     case 'state': {
@@ -81,6 +95,84 @@ export function parseClientMessage(text: string): MessageParseResult {
       }
       return { ok: true, message: { version: 1, type: 'route', requestId, destination } };
     }
+    case 'missions-request':
+      return { ok: true, message: { version: 1, type: 'missions-request' } };
+    case 'mission-action': {
+      const actions = ['accept', 'start', 'checkpoint', 'complete', 'abandon'] as const;
+      const missionId = safeIdentifier(parsed.missionId, 96);
+      const checkpointIndex =
+        parsed.action === 'checkpoint' ? safeSequence(parsed.checkpointIndex) : undefined;
+      if (
+        !actions.includes(parsed.action as (typeof actions)[number]) ||
+        !missionId ||
+        (parsed.action === 'checkpoint' && checkpointIndex === null) ||
+        (parsed.action !== 'checkpoint' && parsed.checkpointIndex !== undefined)
+      ) {
+        return failure('INVALID_MISSION_ACTION', 'Mission request is invalid.');
+      }
+      return {
+        ok: true,
+        message: {
+          version: 1,
+          type: 'mission-action',
+          action: parsed.action as (typeof actions)[number],
+          missionId,
+          ...(checkpointIndex !== undefined && checkpointIndex !== null ? { checkpointIndex } : {}),
+        },
+      };
+    }
+    case 'garage-action': {
+      const actions = ['buy', 'select', 'repair'] as const;
+      const vehicleId =
+        parsed.vehicleId === undefined ? undefined : safeVehicleId(parsed.vehicleId);
+      if (
+        !actions.includes(parsed.action as (typeof actions)[number]) ||
+        (parsed.vehicleId !== undefined && !vehicleId) ||
+        (parsed.action !== 'repair' && !vehicleId)
+      ) {
+        return failure('INVALID_GARAGE_ACTION', 'Garage request is invalid.');
+      }
+      return {
+        ok: true,
+        message: {
+          version: 1,
+          type: 'garage-action',
+          action: parsed.action as (typeof actions)[number],
+          ...(vehicleId ? { vehicleId } : {}),
+        },
+      };
+    }
+    case 'leaderboard-request': {
+      const raceId = parsed.raceId === undefined ? undefined : safeIdentifier(parsed.raceId, 96);
+      if (parsed.raceId !== undefined && !raceId) {
+        return failure('INVALID_LEADERBOARD', 'Leaderboard request is invalid.');
+      }
+      return {
+        ok: true,
+        message: { version: 1, type: 'leaderboard-request', ...(raceId ? { raceId } : {}) },
+      };
+    }
+    case 'damage-report': {
+      const damage = finiteNumber(parsed.damage);
+      if (damage === null || damage < 0 || damage > 100) {
+        return failure('INVALID_DAMAGE', 'Vehicle damage is invalid.');
+      }
+      return { ok: true, message: { version: 1, type: 'damage-report', damage } };
+    }
+    case 'race-create': {
+      if (typeof parsed.title !== 'string') {
+        return failure('INVALID_RACE', 'Race name must be text.');
+      }
+      const title = sanitizeRaceTitle(parsed.title);
+      const destination = parseLocation(parsed.destination);
+      if (!title || !destination) {
+        return failure('INVALID_RACE', 'Race name or destination is invalid.');
+      }
+      return {
+        ok: true,
+        message: { version: 1, type: 'race-create', title, destination },
+      };
+    }
     default:
       return failure('UNKNOWN_MESSAGE', 'Message type is not supported.');
   }
@@ -96,6 +188,18 @@ export function sanitizeHandle(value: string): string {
       .trim(),
   )
     .slice(0, MAX_HANDLE_CHARACTERS)
+    .join('');
+}
+
+export function sanitizeRaceTitle(value: string): string {
+  return Array.from(
+    value
+      .normalize('NFKC')
+      .replace(/[\p{Cc}\p{Cf}]/gu, '')
+      .replace(/\s+/gu, ' ')
+      .trim(),
+  )
+    .slice(0, MAX_RACE_TITLE_CHARACTERS)
     .join('');
 }
 
@@ -152,6 +256,28 @@ export function publicPlayer(
   };
 }
 
+function parseAnonymousPlayerId(value: unknown): string | null {
+  if (
+    typeof value !== 'string' ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(value)
+  ) {
+    return null;
+  }
+  return value.toLowerCase();
+}
+
+function safeIdentifier(value: unknown, maximumLength: number): string | null {
+  return typeof value === 'string' && value.length <= maximumLength && /^[a-z0-9:-]+$/iu.test(value)
+    ? value
+    : null;
+}
+
+function safeVehicleId(value: unknown): string | null {
+  return typeof value === 'string' && value.length <= 32 && /^[a-z0-9-]+$/u.test(value)
+    ? value
+    : null;
+}
+
 function parseLocation(value: unknown): LonLat | null {
   if (!isRecord(value)) return null;
   const longitude = finiteNumber(value.longitude);
@@ -179,6 +305,7 @@ function parseCarState(value: unknown): NetworkCarState | null {
   const up = finiteNumber(value.velocity.upMetersPerSecond);
   const heading = finiteNumber(value.headingRadians);
   const speed = finiteNumber(value.speedMetersPerSecond);
+  const vehicleId = value.vehicleId === undefined ? 'sedan' : safeVehicleId(value.vehicleId);
   if (
     longitude === null ||
     latitude === null ||
@@ -187,13 +314,15 @@ function parseCarState(value: unknown): NetworkCarState | null {
     north === null ||
     up === null ||
     heading === null ||
-    speed === null
+    speed === null ||
+    !vehicleId
   ) {
     return null;
   }
   if (longitude < -180 || longitude > 180 || latitude < -90 || latitude > 90) return null;
   const velocity = clampVector(east, north, MAX_HORIZONTAL_VELOCITY_MPS);
   return {
+    vehicleId,
     position: { longitude, latitude: clamp(latitude, -85.05113, 85.05113) },
     altitudeMeters: clamp(altitude, -20, 200),
     velocity: {

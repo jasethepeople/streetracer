@@ -4,6 +4,7 @@ import type {
   TrafficControlState,
   WorldSnapshot,
 } from '@openstreet-racer/shared';
+import type { MissionOffer } from '@openstreet-racer/shared';
 import {
   INTEREST_RADIUS_CELLS,
   MAX_ROUTE_DISTANCE_METERS,
@@ -26,6 +27,7 @@ import {
   type RoadGraphNode,
   type TileCell,
 } from '@openstreet-racer/world';
+import { generateMissionOffers } from './mission-generator';
 
 const REGION_CACHE_LIMIT = 96;
 const UNAVAILABLE_RETRY_MS = 30_000;
@@ -87,6 +89,10 @@ export interface AmbientWorldService {
     origin: { longitude: number; latitude: number },
     destination: { longitude: number; latitude: number },
   ): Promise<RoutePlan>;
+  getMissionOffers(location: {
+    longitude: number;
+    latitude: number;
+  }): Promise<readonly MissionOffer[]>;
 }
 
 export class AmbientWorld implements AmbientWorldService {
@@ -181,6 +187,15 @@ export class AmbientWorld implements AmbientWorldService {
       distanceMeters: route.distanceMeters,
       travelTimeSeconds: route.travelTimeSeconds,
     };
+  }
+
+  async getMissionOffers(location: {
+    longitude: number;
+    latitude: number;
+  }): Promise<readonly MissionOffer[]> {
+    const center = tileCellAt(location, ROOM_TILE_ZOOM);
+    const elements = await this.source.loadRegion(center, INTEREST_RADIUS_CELLS);
+    return generateMissionOffers(elements, location, this.now());
   }
 
   private async loadNeighborhood(center: TileCell): Promise<void> {
