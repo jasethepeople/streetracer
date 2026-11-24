@@ -1,144 +1,132 @@
 # Modding OpenStreetRacer
 
-Mods are plain folders of data files (and optionally tiny scripts) that extend the game without touching its code. Drop a folder under the served `mods/` directory (in this repo: `apps/web/public/mods/`, copied to `apps/web/dist/mods/` at build time), add it to `mods/index.json`, and restart the game server.
+Mods are folders of **data files plus small sandboxed scripts**. Drop a folder under the served `mods/` directory, list it in `mods/index.json`, and its vehicles and missions join the game on the next server start. No code is compiled, nothing touches the network, storage, or the DOM from inside a mod, and every value a mod produces is validated by the server.
 
-```
-apps/web/public/mods/
-  index.json            # ["sample-rally/manifest.json", ...]
-  sample-rally/
-    manifest.json       # vehicles, missions, rules
-```
+## Quick start: the tutorial mod
 
-- Every mod needs `manifest.json` with a `schemaVersion`, an `id` that **exactly matches its folder name**, a `name`, and a `version`.
-- IDs must be lowercase letters, numbers, and hyphens. Vehicles and missions must use the `mod-<mod-id>-…` prefix so they can never collide with built-in content.
-- The server validates every manifest at startup and skips (with a console warning) any folder that is invalid. A broken mod never breaks the game.
-- Max 32 mods per server, 8 missions per mod, and every value is range-checked (see below). The server is always authoritative: mod scripts can nudge numbers, but the server clamps everything into safe bounds.
+`apps/web/public/mods/sample-missions/` is a working example you can copy. It defines two missions, one of which scales its reward with a script. `apps/web/public/mods/sample-rally/` shows a mod that combines vehicles and missions in one manifest.
 
-## Vehicle mods
+To try it locally:
 
-A mod that only adds vehicles lists them under `vehicles`. See `apps/web/public/mods/sample-rally/manifest.json` for a complete example. Each vehicle needs unique `id`, display `name`, `category`, `costCents` (purchase price), a `visual` preset (`sedan`, `truck`, `sport`, `motorbike`) and `dimensions`/`handling` blocks. Validation lives in `packages/vehicle/src/catalog.ts`.
-
-## Mission mods
-
-A mod can also add `missions` that the server generates from real OSM places near every player:
-
-```json
-{
-  "schemaVersion": 1,
-  "id": "sample-rally",
-  "name": "Sample Rally Pack",
-  "version": "1.0.0",
-  "missions": [
-    {
-      "id": "cafe-sprint",
-      "kind": "time-trial",
-      "title": "Rally cafe sprint",
-      "rewardCents": 900,
-      "timeMultiplier": 1.0,
-      "placeCategories": ["restaurant", "shop"],
-      "rules": {
-        "rewardMultiplier": "(if (> distance 2500) 1.5 1)"
-      }
-    }
-  ]
-}
+```sh
+pnpm install && pnpm build && pnpm dev
 ```
 
-| Field             | Rules                                                                                                                                                                                                   |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`              | 1–48 chars `a-z0-9-`; the server uses `mod-<mod-id>-<entry-id>-<day-hash>` as the offer ID                                                                                                              |
-| `kind`            | `delivery`, `taxi`, `time-trial`, or `checkpoint-race`                                                                                                                                                  |
-| `title`           | 1–72 characters, shown in the mission list                                                                                                                                                              |
-| `rewardCents`     | Integer 100–10000; the base payout before script multipliers                                                                                                                                            |
-| `timeMultiplier`  | Number 0.5–3; scales the minimum time and time limit                                                                                                                                                    |
-| `placeCategories` | Optional subset of `shop`, `park`, `school`, `restaurant`, `attraction`, `fuel station`. The mission is only generated when a matching place exists within ~7 km; otherwise it is skipped for that area |
-| `rules`           | Optional scripts (below)                                                                                                                                                                                |
+Open the game, connect, and the mod's missions appear in the Missions tab alongside generated ones. Their IDs start with `mod-` and the creator shows the mod name.
 
-Mission offers are regenerated daily (the seed is the date), so completing one grants its reward once per day per player, like built-in missions.
+## Folder layout
 
-## The mod script sandbox
+```
+mods/
+  index.json                 # lists mod manifests, e.g. ["sample-rally/manifest.json"]
+  my-mod/
+    manifest.json            # vehicles and/or missions (schema below)
+```
 
-`rules.rewardMultiplier` and `rules.timeLimitMultiplier` are tiny programs that scale payouts and time limits at offer time. They are written in **ModScript**, a deliberately small Lisp-style expression language evaluated by a purpose-built interpreter (`packages/game/src/mod-script.ts`).
+`mods/index.json` may list at most 32 manifests; each path must be `<folder>/manifest.json`. The manifest's `id` must equal its folder name. Invalid mods are skipped with a console warning; the rest of the game keeps running.
 
-**Why not Fennel, Janet, or plain JavaScript?** We evaluated all three:
+## Manifest schema
 
-- **Fennel or Janet compiled to WASM** are real languages with a hard sandbox, but each needs a 300 KB–1 MB runtime bundled into client and server, an FFI boundary for every call, and a build toolchain contributors must install — heavy for rules that are arithmetic and a couple of comparisons.
-- **Restricted JavaScript** (`new Function` with shadowed globals) is familiar but cannot be truly isolated in-process: determined code reaches the real global scope through `Function` constructor escapes, and execution time cannot be bounded.
-- **ModScript** (chosen) is a ~250-line interpreter with no `eval`, no closures, no loops, no property access, and no host objects reachable from script text. Termination is guaranteed by step/depth caps, evaluation is identical in the browser and on the server, and a script physically cannot touch the network, storage, or the DOM — the interpreter only ever passes numbers and strings. The trade-off is a small language; that is intentional for a first scripting layer.
+Shared fields:
 
-Language reference:
+| Field           | Type   | Rules                                 |
+| --------------- | ------ | ------------------------------------- |
+| `schemaVersion` | number | Must be `1`                           |
+| `id`            | string | `a-z0-9-`, 1–32 chars, matches folder |
+| `name`          | string | Display name, ≤ 72 chars              |
+| `version`       | string | Your choice                           |
+| `description`   | string | Your choice                           |
+
+### `vehicles` (optional)
+
+Data-only vehicle definitions; see `sample-rally/manifest.json` and `packages/vehicle/src/catalog.ts` for the validated fields (dimensions, handling, cost). Vehicle IDs must start with `mod-<mod id>-`.
+
+### `missions` (optional, at most 8 per mod)
+
+| Field             | Type     | Rules                                                                                                        |
+| ----------------- | -------- | ------------------------------------------------------------------------------------------------------------ |
+| `id`              | string   | `a-z0-9-`, 1–48 chars; becomes `mod-<mod id>-<id>` internally                                                |
+| `kind`            | string   | `delivery`, `taxi`, `time-trial`, or `checkpoint-race`                                                       |
+| `title`           | string   | 1–72 chars                                                                                                   |
+| `rewardCents`     | number   | Integer 100–10,000 (before script multipliers)                                                               |
+| `timeMultiplier`  | number   | 0.5–3, scales the time limit (default 1)                                                                     |
+| `placeCategories` | string[] | Subset of `shop`, `park`, `school`, `restaurant`, `attraction`, `fuel station`; empty means any nearby place |
+| `rules`           | object   | Optional scripts: `rewardMultiplier`, `timeLimitMultiplier` (see below)                                      |
+
+Each day the server places every mod mission between two real OSM places matching `placeCategories` near the player, routes it over the road graph, and offers it like any other mission. Rewards stay inside server-enforced bounds no matter what the scripts compute.
+
+## Script sandbox
+
+Mission mods can attach two hooks:
+
+- `rewardMultiplier` — multiplies `rewardCents`. Result is clamped to **0.5–2.0** by the server.
+- `timeLimitMultiplier` — multiplies the time limit. Result is clamped to **0.5–3.0**.
+
+Scripts are written in **ModScript**, a tiny Lisp-style expression language interpreted by `packages/game/src/mod-script.ts`. The same interpreter runs in the browser and on the server.
+
+### Why a custom language?
+
+The plan asked us to evaluate a compiled Lisp (Fennel or Janet to WASM) against a restricted JavaScript sandbox:
+
+| Option                     | Verdict                                                                                                                                                                                                                                                                                                                                                                                   |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Fennel / Janet via WASM    | Real languages, but each brings a 300 KB–1 MB runtime, an FFI boundary for every value, a build toolchain for contributors, and it still needs host-side caps to guarantee termination. Heavy for two numeric hooks.                                                                                                                                                                      |
+| Restricted JS (`Function`) | Familiar, but a browser cannot truly isolate in-process JS: constructor and `globalThis` escapes defeat parameter shadowing, so scripts could reach the network or DOM, and step budgets cannot be enforced synchronously. Not acceptable for untrusted content.                                                                                                                          |
+| **ModScript (chosen)**     | ~4 KB of auditable TypeScript. Isolation by construction: no function values, no loops, no property access, no globals — scripts only compute numbers and strings through a fixed interpreter with hard step/depth/size caps, so evaluation always terminates. Trade-off: it is a small language by design; bigger behaviors should become data fields or new hooks, not script features. |
+
+If mission modding ever needs real functions or loops, the migration path is a QuickJS-WASM isolate — not raw `eval`.
+
+### Language reference
+
+Values are numbers and strings. Getters read mission context:
+
+| Form / getter                                                   | Meaning                                                           |
+| --------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `speed`                                                         | Car speed in m/s (0 at offer time)                                |
+| `damage`                                                        | Damage fraction 0–1 (0 at offer time)                             |
+| `distance`                                                      | Routed course length in meters                                    |
+| `elapsed`                                                       | Expected travel time in seconds                                   |
+| `missions`                                                      | Missions the player has completed (0 at offer time)               |
+| `place-category`                                                | Destination place category, e.g. `"shop"`                         |
+| `(category-is "shop")`                                          | 1 if the destination category matches                             |
+| `(+ a b ...)` `(- a b)` `(* a b ...)` `(/ a b)`                 | Arithmetic; division by zero yields a huge number, never an error |
+| `(< a b)` `(<= a b)` `(> a b)` `(>= a b)` `(= a b)` `(!= a b)`  | Comparisons return 1 or 0                                         |
+| `(and x ...)` `(or x ...)` `(not x)`                            | Booleans                                                          |
+| `(min a b)` `(max a b)` `(abs x)` `(floor x)` `(clamp x lo hi)` | Helpers                                                           |
+| `(if cond then else)`                                           | `else` optional, defaults to 0                                    |
+
+Getters work bare (`distance`) or as zero-argument calls (`(distance)`). The script's final value is the hook result; for multipliers anything non-numeric counts as 1. Scripts are capped at 512 characters, 512 tokens, 4,000 evaluation steps, and depth 48 — invalid or oversized scripts are rejected when the mod loads, and the whole mod is skipped with a warning.
+
+### Examples
+
+Reward 1.5× for courses longer than 2.5 km, otherwise 1×:
 
 ```lisp
-42  -3.5              numbers
-"shop"                strings
-distance speed damage elapsed missions place-category   context values (bare or as (distance))
-
-(if cond then else)   condition, else optional (defaults to 0)
-(and x ...) (or x ...) (not x)
-(= a b) (!= a b) (< a b) (<= a b) (> a b) (>= a b)
-(+ a ...) (- a ...) (* a ...) (/ a ...)   division by zero yields a huge finite number
-(min a b) (max a b) (clamp x lo hi) (abs x) (floor x)
-(category-is "shop")  1 when the destination place matches, else 0
-```
-
-Context values available to both hooks:
-
-| Value            | Meaning                                                   |
-| ---------------- | --------------------------------------------------------- |
-| `distance`       | routed road distance of the mission, in meters            |
-| `elapsed`        | estimated travel time of the route, in seconds            |
-| `place-category` | destination place category (e.g. `"shop"`)                |
-| `speed`          | 0 in offer-time rules; reserved for future run-time hooks |
-| `damage`         | 0 in offer-time rules                                     |
-| `missions`       | 0 in offer-time rules                                     |
-
-Limits: 512 characters, 4,000 evaluation steps, nesting depth 48, 16 elements per list. Scripts must return a number; the server clamps `rewardMultiplier` to 0.5–2 and the combined time multiplier to 0.5–3, so even a hostile script cannot mint money or make a mission impossible. A script that throws is treated as a multiplier of 1.
-
-Examples:
-
-```lisp
-;; long routes pay 1.5x, short ones pay standard
 (if (> distance 2500) 1.5 1)
-
-;; generous time limit for park missions, tighter elsewhere
-(if (category-is "park") 1.4 (if (> distance 4000) 0.9 1.1))
 ```
 
-## Tutorial: your first mod in ten minutes
+Gently tighten the time limit for short sprints:
 
-1. Create a folder `apps/web/public/mods/my-first-mod/`.
-2. Add `manifest.json`:
+```lisp
+(if (< distance 1200) 1.2 1)
+```
 
-   ```json
-   {
-     "schemaVersion": 1,
-     "id": "my-first-mod",
-     "name": "My First Mod",
-     "version": "1.0.0",
-     "missions": [
-       {
-         "id": "school-run",
-         "kind": "delivery",
-         "title": "School run",
-         "rewardCents": 600,
-         "timeMultiplier": 1.2,
-         "placeCategories": ["school"],
-         "rules": {
-           "rewardMultiplier": "(if (category-is \"school\") 1.2 1)"
-         }
-       }
-     ]
-   }
-   ```
+Pay a premium for museum deliveries:
 
-3. Add `"my-first-mod/manifest.json"` to `apps/web/public/mods/index.json`.
-4. Start the stack (`pnpm dev`, or `pnpm build && pnpm serve` — see README) and drive near any school tagged in OSM. A "School run" mission appears in the Missions tab with a `1.2 ×` payout.
-5. Check the server console: invalid mods are skipped there with the reason printed. Iterate on the manifest and restart the server to reload.
+```lisp
+(if (category-is "attraction") 1.8 1)
+```
 
-Vehicle + mission mods can live in the same folder; both loaders read the same `manifest.json`.
+## Rules all mods follow
 
-## Publishing and safety notes
+1. **Server authority.** The server loads mods, validates every field, clamps every script result, and re-checks all completed missions before paying rewards. A mod cannot grant itself money.
+2. **No I/O from scripts.** ModScript has no network, storage, DOM, or clock access — it cannot even express them.
+3. **Deterministic IDs.** Mod mission IDs embed the mod id, mission id, and the day's seed, so "already completed today" dedupe works and rewards are one-time per day.
+4. **Failing closed.** Anything invalid is skipped with a console warning at startup; the game and the other mods keep running.
 
-- Mods are trusted content on a server, like a map pack: the server operator chooses what to install, and clients only receive already-validated, already-clamped data. Never install mods you have not read.
-- Player-created races are a separate pipeline: they are published from the in-game menu, validated server-side (distance 300 m–7 km, ≤5 waypoints, ≥100 m spacing), and stored per server with its JSON profile data. See `docs/PROTOCOL.md` for the wire messages.
-- Translations: menu strings live in paired `[English, Spanish]` tables inside `apps/web/src/game-menu.ts`. Add a language by extending the pairs and the `language` setting in `apps/web/src/progress-store.ts`; mod titles are plain strings the server operator can localize before install.
+## Shipping a mod
+
+1. Put your folder under `apps/web/public/mods/` (or the server's own mods directory in production).
+2. Add its manifest path to `mods/index.json`.
+3. Run the server and check the console for skip warnings.
+4. Keep only CC0 or CC-BY assets and text you have the rights to publish. OSM-derived content follows the ODbL attribution rules in README.md.
