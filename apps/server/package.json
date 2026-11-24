@@ -11,7 +11,8 @@
     "simulate": "tsx src/load-test.ts"
   },
   "dependencies": {
-    "@openstreet-racer/vehicle": "workspace:*",    "@openstreet-racer/game": "workspace:*",
+    "@openstreet-racer/vehicle": "workspace:*",
+    "@openstreet-racer/game": "workspace:*",
     "ws": "8.23.0"
   },
   "devDependencies": {
