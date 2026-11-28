@@ -27,6 +27,17 @@ const HANDBRAKE_DECEL = 6;
 const MAX_ROLL_ACCEL = 0.7;
 /** Body roll soft-stop angle: roll torque fades out past this lean. */
 const MAX_BODY_ROLL_RADIANS = 0.16;
+/** Grip assist: lateral-velocity bleed rate (1/s) and cap (m/s^2). */
+const GRIP_ASSIST_RATE = 6.5;
+const GRIP_ASSIST_MAX_ACCEL = 13;
+/** Fraction of grip assist kept at full handbrake so drifts survive. */
+const GRIP_ASSIST_HANDBRAKE_FLOOR = 0.12;
+/** Lateral speed (m/s) below which the grip assist stays idle. */
+const GRIP_ASSIST_MIN_SPEED = 1.5;
+/** Yaw assist: proportional gain toward the kinematic yaw target. */
+const YAW_ASSIST_GAIN = 5;
+/** Fraction of yaw assist kept at full handbrake (slide rotation). */
+const YAW_ASSIST_HANDBRAKE_FLOOR = 0.15;
 /** Bike-lean PD gains, scaled by the chassis roll inertia. */
 const BIKE_LEAN_PROPORTIONAL_GAIN = 34;
 const BIKE_LEAN_DERIVATIVE_GAIN = 6.5;
@@ -119,6 +130,7 @@ export class RapierVehicle {
     const steeringFactor = 1 - this.damage * 0.0025;
     const handling = this.handlingExtras;
     const mass = handling.massKg;
+    const { dimensions } = this.definition;
 
     // 1. Steering: smooth ramp in/out, speed-sensitive lock, return to center.
     this.steeringState = advanceSteeringAngle(
@@ -171,6 +183,42 @@ export class RapierVehicle {
       wheelSpinRadiansPerSecond: burnout > 0 ? burnout * 90 : 0,
     };
 
+    const anyWheelInContact = Array.from(
+      { length: this.controller.numWheels() },
+      (_, wheel) => this.controller.wheelIsInContact(wheel),
+    ).some(Boolean);
+
+    // 3a. Grip assist: bleed lateral velocity so the chassis bites into
+    // corners instead of skating on top of the tire-friction model. Fades
+    // toward a small floor while the handbrake is held so drifts survive.
+    if (anyWheelInContact && Math.abs(lateralVelocity) > GRIP_ASSIST_MIN_SPEED) {
+      const assistScale = 1 - handbrake * (1 - GRIP_ASSIST_HANDBRAKE_FLOOR);
+      const lateralAccel =
+        Math.min(Math.abs(lateralVelocity) * GRIP_ASSIST_RATE, GRIP_ASSIST_MAX_ACCEL) * assistScale;
+      const bleed = Math.sign(lateralVelocity) * lateralAccel * mass;
+      this.chassis.addForce({ x: -right.x * bleed, y: 0, z: -right.z * bleed }, true);
+    }
+
+    // 3b. Yaw assist (cars): drive the yaw rate toward the kinematic target
+    // implied by the steering angle, so the nose follows the front wheels
+    // instead of spinning out. Weakened under handbrake so slide rotation
+    // is still possible; also acts as spin recovery when sliding straight.
+    if (anyWheelInContact && this.definition.visual !== 'motorbike') {
+      const up = rotateVector(rotation, 0, 1, 0);
+      const angvel = this.chassis.angvel();
+      const yawRate = angvel.x * up.x + angvel.y * up.y + angvel.z * up.z;
+      const absoluteSpeed = Math.max(Math.abs(speed), 1);
+      const maxRate = (handling.grip * GRAVITY) / absoluteSpeed;
+      const kinematicRate = -(speed * Math.tan(steerAngle)) / dimensions.wheelbase;
+      const targetYawRate = clamp(kinematicRate, -maxRate, maxRate);
+      const assistScale = 1 - handbrake * (1 - YAW_ASSIST_HANDBRAKE_FLOOR);
+      const yawError = (targetYawRate - yawRate) * assistScale;
+      const yawInertia = boxAngularInertia(handling, dimensions).y;
+      const torque = clamp(yawError * YAW_ASSIST_GAIN, -8, 8) * yawInertia;
+      this.chassis.addTorque({ x: up.x * torque, y: up.y * torque, z: up.z * torque }, true);
+    }
+
+
     // 3. Aerodynamic drag and rolling resistance, mirrored by the stepper.
     const resistive = resistiveForce(speed, handling);
     if (resistive > 0) {
@@ -196,7 +244,7 @@ export class RapierVehicle {
     //    Rapier's controller applies tire impulses near the center of mass
     //    (roll influence is hard-coded), so visible roll and pitch need a
     //    small torque shim on top of the suspension.
-    this.applyBodyLanguageTorques(speed, drive, rotation);
+    this.applyBodyLanguageTorques(speed, drive, rotation, anyWheelInContact);
 
     // 5. Physics step.
     const speedBeforeStep = Math.hypot(this.chassis.linvel().x, this.chassis.linvel().z);
@@ -429,11 +477,8 @@ export class RapierVehicle {
     speed: number,
     drive: { engineForce: number; brakeForce: number },
     rotation: RAPIER.Rotation,
+    inContact: boolean,
   ): void {
-    const inContact = Array.from(
-      { length: this.controller.numWheels() },
-      (_, wheel) => this.controller.wheelIsInContact(wheel),
-    ).some(Boolean);
     if (!inContact) return;
     const handling = this.handlingExtras;
     const mass = handling.massKg;

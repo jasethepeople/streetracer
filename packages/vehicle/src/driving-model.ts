@@ -32,6 +32,8 @@ export interface DrivingHandling {
   readonly handbrakeGripFactor: number;
   /** Downforce, in newtons per (m/s)^2 of speed (0 disables). Rapier-side only. */
   readonly downforcePerSpeedSquared?: number;
+  /** Multiplier on the low-speed launch boost (0 disables, e.g. motorbikes). */
+  readonly launchBoostScale?: number;
 }
 
 export const MAX_STEER_INPUT = 1;
@@ -95,7 +97,11 @@ export function advanceSteeringAngle(
   return current + Math.sign(delta) * step;
 }
 
-/** Engine force with launch strength and taper toward top speed, plus drag. */
+/** Extra engine force at low speed (launch feel), fading out by LAUNCH_BOOST_SPEED_MPS. */
+export const LAUNCH_BOOST = 0.22;
+export const LAUNCH_BOOST_SPEED_MPS = 12;
+
+/** Engine force with launch boost, taper toward top speed, plus drag. */
 export function forwardDriveForce(
   throttle: number,
   speedMetersPerSecond: number,
@@ -104,7 +110,9 @@ export function forwardDriveForce(
   const speed = Math.max(0, speedMetersPerSecond);
   const ratio = speed / handling.maxSpeedMps;
   const taper = Math.max(0, 1 - Math.pow(ratio, handling.engineTaperExponent));
-  const engine = clamp(throttle, 0, 1) * handling.engineForce * taper;
+  const launch =
+    1 + LAUNCH_BOOST * (handling.launchBoostScale ?? 1) * (1 - Math.min(speed / LAUNCH_BOOST_SPEED_MPS, 1));
+  const engine = clamp(throttle, 0, 1) * handling.engineForce * taper * launch;
   return engine;
 }
 

@@ -69,6 +69,8 @@ export interface VehicleHandlingExtras {
   centerOfMassDropMeters: number;
   /** Downforce, in newtons per (m/s)^2 of forward speed (0 disables). */
   downforcePerSpeedSquared: number;
+  /** Multiplier on the launch boost (0 disables; bikes wheelie with boost). */
+  launchBoostScale: number;
 }
 
 export interface VehicleModManifest {
@@ -99,6 +101,7 @@ export const DEFAULT_HANDLING_EXTRAS: Required<VehicleHandlingExtras> = {
   angularDamping: 1.1,
   centerOfMassDropMeters: 0.16,
   downforcePerSpeedSquared: 3,
+  launchBoostScale: 1,
 };
 
 export const STARTING_VEHICLE_ID = 'sedan';
@@ -292,6 +295,12 @@ function parseVehicleDefinition(entry: unknown): VehicleDefinition {
         0.05,
         1,
         DEFAULT_HANDLING_EXTRAS.suspensionTravelMeters,
+      ),
+      launchBoostScale: optionalNumberField(
+        entry.handling.launchBoostScale,
+        0,
+        3,
+        DEFAULT_HANDLING_EXTRAS.launchBoostScale,
       ),
       suspensionCompressionDamping: optionalNumberField(
         entry.handling.suspensionCompressionDamping,
