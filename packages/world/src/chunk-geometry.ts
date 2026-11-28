@@ -33,21 +33,30 @@ export interface ChunkMeshData {
   readonly positions: Float32Array;
   readonly normals: Float32Array;
   readonly indices: Uint32Array;
+  /** Per-vertex RGB (0-1), present when the mesh carries vertex colors. */
+  readonly colors?: Float32Array;
+  /** Per-vertex UV pairs, present when the mesh is texture-mapped. */
+  readonly uvs?: Float32Array;
 }
 
 export interface ChunkGeometry {
   readonly ground: ChunkMeshData;
   readonly roads: ChunkMeshData;
   readonly markings: ChunkMeshData;
+  readonly sidewalks: ChunkMeshData;
   readonly buildings: ChunkMeshData;
   readonly greens: ChunkMeshData;
   readonly waters: ChunkMeshData;
   readonly triangles: number;
 }
 
+type RGB = readonly [number, number, number];
+
 interface MeshBuilder {
   positions: number[];
   indices: number[];
+  colors: number[];
+  uvs: number[];
 }
 
 export function createChunkGeometry(
@@ -60,16 +69,19 @@ export function createChunkGeometry(
     ground: builder(),
     roads: builder(),
     markings: builder(),
+    sidewalks: builder(),
     buildings: builder(),
     greens: builder(),
     waters: builder(),
   };
-  const roadBudget = Math.floor((limit - 2) * 0.48);
-  const buildingBudget = Math.floor((limit - 2) * 0.34);
-  const markingBudget = Math.floor((limit - 2) * 0.08);
+  const roadBudget = Math.floor((limit - 2) * 0.42);
+  const buildingBudget = Math.floor((limit - 2) * 0.3);
+  const markingBudget = Math.floor((limit - 2) * 0.12);
+  const sidewalkBudget = Math.floor((limit - 2) * 0.1);
   let roadTriangles = 0;
   let markingTriangles = 0;
   let buildingTriangles = 0;
+  let sidewalkTriangles = 0;
   const half = cell.halfSizeMeters;
   const groundBase = addQuad(
     meshes.ground,
@@ -111,17 +123,38 @@ export function createChunkGeometry(
           -0.025,
         );
       }
-      if (markRoad && markingTriangles + 2 <= markingBudget) {
+      if (!markRoad) continue;
+      if (markingTriangles + 2 <= markingBudget) {
         markingTriangles += addDashedCenterLine(
           meshes.markings,
           points,
           markingBudget - markingTriangles,
         );
       }
+      const edgeSpend = Math.min(markingBudget - markingTriangles, 4096);
+      if (edgeSpend >= 8 && width >= 5.5) {
+        const spent = addEdgeLines(meshes.markings, points, width, edgeSpend);
+        markingTriangles += spent;
+      }
+      const lanes = finiteNumber(feature.properties.lanes) ?? 0;
+      const laneSpend = Math.min(markingBudget - markingTriangles, 4096);
+      if (laneSpend >= 8 && lanes >= 3 && width >= 8) {
+        const spent = addLaneDashes(meshes.markings, points, width, lanes, laneSpend);
+        markingTriangles += spent;
+      }
+      if (shouldHaveSidewalk(roadClass) && sidewalkTriangles + 4 <= sidewalkBudget) {
+        const spent = addSidewalks(
+          meshes.sidewalks,
+          points,
+          width,
+          sidewalkBudget - sidewalkTriangles,
+        );
+        sidewalkTriangles += spent;
+      }
     }
   }
 
-  let triangles = groundBase + roadTriangles + markingTriangles;
+  let triangles = groundBase + roadTriangles + markingTriangles + sidewalkTriangles;
   const prioritizedPolygons = [
     ...polygonFeatures.filter((feature) => feature.layer === 'building'),
     ...polygonFeatures.filter((feature) => feature.layer !== 'building'),
@@ -133,21 +166,20 @@ export function createChunkGeometry(
     if (feature.layer === 'building') {
       const height = buildingHeight(feature.properties, feature.id);
       const minHeight = buildingMinHeight(feature.properties, height);
+      const wall = buildingColor(feature.id, height);
+      const roof = scaleColor(wall, 0.52);
       for (const polygon of polygons) {
         if (buildingTriangles >= buildingBudget) break;
         const positionsBefore = meshes.buildings.positions.length;
         const indicesBefore = meshes.buildings.indices.length;
-        const count = addExtrudedPolygon(
-          meshes.buildings,
-          polygon,
-          cell.center,
-          half,
-          minHeight,
-          height,
-        );
+        const colorsBefore = meshes.buildings.colors.length;
+        const uvsBefore = meshes.buildings.uvs.length;
+        const count = addExtrudedPolygon(meshes.buildings, polygon, cell.center, half, minHeight, height, wall, roof);
         if (buildingTriangles + count > buildingBudget || triangles + count > limit) {
           meshes.buildings.positions.length = positionsBefore;
           meshes.buildings.indices.length = indicesBefore;
+          meshes.buildings.colors.length = colorsBefore;
+          meshes.buildings.uvs.length = uvsBefore;
           continue;
         }
         triangles += count;
@@ -198,12 +230,13 @@ export function createChunkGeometry(
   }
 
   return {
-    ground: finalize(meshes.ground),
-    roads: finalize(meshes.roads),
-    markings: finalize(meshes.markings),
-    buildings: finalize(meshes.buildings),
-    greens: finalize(meshes.greens),
-    waters: finalize(meshes.waters),
+    ground: finalize(meshes.ground, false),
+    roads: finalize(meshes.roads, false),
+    markings: finalize(meshes.markings, true),
+    sidewalks: finalize(meshes.sidewalks, true),
+    buildings: finalize(meshes.buildings, true, true),
+    greens: finalize(meshes.greens, false),
+    waters: finalize(meshes.waters, false),
     triangles,
   };
 }
@@ -245,14 +278,131 @@ function shouldMarkRoad(roadClass: string, properties: WorldFeature['properties'
   );
 }
 
+function shouldHaveSidewalk(roadClass: string): boolean {
+  return [
+    'primary',
+    'secondary',
+    'tertiary',
+    'residential',
+    'living_street',
+    'unclassified',
+  ].includes(roadClass);
+}
+
+const MARKING_WHITE: RGB = [0.88, 0.88, 0.84];
+const MARKING_YELLOW: RGB = [0.91, 0.82, 0.48];
+const SIDEWALK_COLOR: RGB = [0.59, 0.59, 0.56];
+
 function addDashedCenterLine(
   mesh: MeshBuilder,
   points: readonly (readonly [number, number])[],
   triangleLimit: number,
 ): number {
-  const dashLength = 3.2;
-  const period = 7.5;
-  const halfWidth = 0.07;
+  return addDashedStrip(mesh, points, {
+    halfWidth: 0.07,
+    dashLength: 3.2,
+    period: 7.5,
+    color: MARKING_YELLOW,
+    lateralOffset: 0,
+    height: -0.012,
+    triangleLimit,
+  });
+}
+
+function addLaneDashes(
+  mesh: MeshBuilder,
+  points: readonly (readonly [number, number])[],
+  width: number,
+  lanes: number,
+  triangleLimit: number,
+): number {
+  const laneWidth = width / lanes;
+  let triangles = 0;
+  for (let lane = 1; lane < lanes && triangles + 2 <= triangleLimit; lane += 1) {
+    const offset = (lanes / 2 - lane) * laneWidth;
+    if (Math.abs(offset) > width / 2 - 0.7) continue;
+    triangles += addDashedStrip(mesh, points, {
+      halfWidth: 0.06,
+      dashLength: 3,
+      period: 9,
+      color: MARKING_WHITE,
+      lateralOffset: offset,
+      height: -0.012,
+      triangleLimit: triangleLimit - triangles,
+    });
+  }
+  return triangles;
+}
+
+function addEdgeLines(
+  mesh: MeshBuilder,
+  points: readonly (readonly [number, number])[],
+  width: number,
+  triangleLimit: number,
+): number {
+  let triangles = 0;
+  for (const side of [-1, 1]) {
+    if (triangles + 2 > triangleLimit) break;
+    triangles += addSolidStrip(mesh, points, {
+      halfWidth: 0.06,
+      lateralOffset: side * (width / 2 - 0.32),
+      color: MARKING_WHITE,
+      height: -0.012,
+      triangleLimit: triangleLimit - triangles,
+    });
+  }
+  return triangles;
+}
+
+function addSidewalks(
+  mesh: MeshBuilder,
+  points: readonly (readonly [number, number])[],
+  width: number,
+  triangleLimit: number,
+): number {
+  const inner = width / 2 + 0.05;
+  const outer = inner + 2.1;
+  let triangles = 0;
+  for (let index = 0; index + 1 < points.length && triangles + 4 <= triangleLimit; index += 1) {
+    const first = points[index];
+    const second = points[index + 1];
+    const dx = second[0] - first[0];
+    const dz = second[1] - first[1];
+    const length = Math.hypot(dx, dz);
+    if (length < 0.15) continue;
+    const nx = -dz / length;
+    const nz = dx / length;
+    for (const side of [-1, 1]) {
+      triangles += addQuad(
+        mesh,
+        [first[0] + nx * inner * side, first[1] + nz * inner * side],
+        [first[0] + nx * outer * side, first[1] + nz * outer * side],
+        [second[0] + nx * outer * side, second[1] + nz * outer * side],
+        [second[0] + nx * inner * side, second[1] + nz * inner * side],
+        -0.016,
+        SIDEWALK_COLOR,
+      );
+    }
+  }
+  return triangles;
+}
+
+interface StripOptions {
+  halfWidth: number;
+  dashLength: number;
+  period: number;
+  color: RGB;
+  lateralOffset: number;
+  height: number;
+  triangleLimit: number;
+}
+
+function addDashedStrip(
+  mesh: MeshBuilder,
+  points: readonly (readonly [number, number])[],
+  options: StripOptions,
+): number {
+  const { halfWidth, dashLength, period, color, lateralOffset, height, triangleLimit } = options;
   let distance = 0;
   let triangles = 0;
 
@@ -276,16 +426,7 @@ function addDashedCenterLine(
         const endRatio = (offset + interval) / length;
         const start: [number, number] = [first[0] + dx * startRatio, first[1] + dz * startRatio];
         const end: [number, number] = [first[0] + dx * endRatio, first[1] + dz * endRatio];
-        const normalX = (-dz / length) * halfWidth;
-        const normalZ = (dx / length) * halfWidth;
-        triangles += addQuad(
-          mesh,
-          [start[0] + normalX, start[1] + normalZ],
-          [start[0] - normalX, start[1] - normalZ],
-          [end[0] - normalX, end[1] - normalZ],
-          [end[0] + normalX, end[1] + normalZ],
-          -0.015,
-        );
+        triangles += addStripQuad(mesh, start, end, dx / length, dz / length, lateralOffset, halfWidth, height, color);
       }
       offset += Math.max(interval, 0.1);
     }
@@ -293,6 +434,96 @@ function addDashedCenterLine(
   }
 
   return triangles;
+}
+
+function addSolidStrip(
+  mesh: MeshBuilder,
+  points: readonly (readonly [number, number])[],
+  options: Omit<StripOptions, 'dashLength' | 'period'>,
+): number {
+  const { halfWidth, color, lateralOffset, height, triangleLimit } = options;
+  let triangles = 0;
+  for (let index = 0; index + 1 < points.length; index += 1) {
+    if (triangles + 2 > triangleLimit) break;
+    const first = points[index];
+    const second = points[index + 1];
+    if (!first || !second) continue;
+    const dx = second[0] - first[0];
+    const dz = second[1] - first[1];
+    const length = Math.hypot(dx, dz);
+    if (length < 0.15) continue;
+    triangles += addStripQuad(mesh, first, second, dx / length, dz / length, lateralOffset, halfWidth, height, color);
+  }
+  return triangles;
+}
+
+function addStripQuad(
+  mesh: MeshBuilder,
+  start: readonly [number, number],
+  end: readonly [number, number],
+  dirX: number,
+  dirZ: number,
+  lateralOffset: number,
+  halfWidth: number,
+  height: number,
+  color: RGB,
+): number {
+  const nx = -dirZ;
+  const nz = dirX;
+  const offsetX = nx * lateralOffset;
+  const offsetZ = nz * lateralOffset;
+  const innerX = nx * halfWidth;
+  const innerZ = nz * halfWidth;
+  return addQuad(
+    mesh,
+    [start[0] + offsetX + innerX, start[1] + offsetZ + innerZ],
+    [start[0] + offsetX - innerX, start[1] + offsetZ - innerZ],
+    [end[0] + offsetX - innerX, end[1] + offsetZ - innerZ],
+    [end[0] + offsetX + innerX, end[1] + offsetZ + innerZ],
+    height,
+    color,
+  );
+}
+
+/** One window per 3 m horizontally and per 3.2 m vertically; roofs sample a blank margin. */
+const WINDOW_TILE_METERS = 3;
+const FLOOR_HEIGHT_METERS = 3.2;
+const BLANK_UV = [0.02, 0.02] as const;
+const BUILDING_PALETTE: readonly RGB[] = [
+  [0.66, 0.46, 0.42],
+  [0.7, 0.65, 0.55],
+  [0.56, 0.56, 0.53],
+  [0.45, 0.48, 0.51],
+  [0.77, 0.73, 0.64],
+  [0.54, 0.45, 0.38],
+  [0.6, 0.63, 0.65],
+];
+
+function buildingColor(id: string, height: number): RGB {
+  let hash = 2166136261;
+  for (const character of id) hash = Math.imul(hash ^ character.charCodeAt(0), 16777619);
+  const base = BUILDING_PALETTE[(hash >>> 0) % BUILDING_PALETTE.length]!;
+  const jitter = 0.92 + ((hash >>> 8) % 17) / 100;
+  let color = scaleColor(base, jitter);
+  // Tall buildings trend toward glass-and-steel blues.
+  if (height >= 24) color = mixColor(color, [0.55, 0.63, 0.72], Math.min(0.55, (height - 24) / 40));
+  return color;
+}
+
+function scaleColor(color: RGB, factor: number): RGB {
+  return [clamp01(color[0] * factor), clamp01(color[1] * factor), clamp01(color[2] * factor)];
+}
+
+function mixColor(color: RGB, toward: RGB, amount: number): RGB {
+  return [
+    clamp01(color[0] + (toward[0] - color[0]) * amount),
+    clamp01(color[1] + (toward[1] - color[1]) * amount),
+    clamp01(color[2] + (toward[2] - color[2]) * amount),
+  ];
+}
+
+function clamp01(value: number): number {
+  return Math.max(0, Math.min(1, value));
 }
 
 function buildingHeight(properties: WorldFeature['properties'], id: string): number {
@@ -399,17 +630,27 @@ function addExtrudedPolygon(
   half: number,
   minHeight: number,
   height: number,
+  wallColor: RGB,
+  roofColor: RGB,
 ): number {
   const startPositions = mesh.positions.length;
   const startIndices = mesh.indices.length;
+  const roofVertexStart = mesh.positions.length / 3;
   let triangles = addPolygonSurface(mesh, rings, origin, half, height);
   if (triangles === 0) return 0;
+  const roofVertexCount = mesh.positions.length / 3 - roofVertexStart;
+  for (let vertex = 0; vertex < roofVertexCount; vertex += 1) {
+    pushColor(mesh, roofColor);
+    pushUv(mesh, BLANK_UV[0], BLANK_UV[1]);
+  }
   for (const ring of rings) {
     const points = localPoints(ring, origin, half);
     const segmentCount = points.length > 2 ? points.length - 1 : 0;
+    let runLength = 0;
     for (let index = 0; index < segmentCount; index += 1) {
       const first = points[index];
       const second = points[index + 1];
+      const segmentLength = Math.hypot(second[0] - first[0], second[1] - first[1]);
       const base = mesh.positions.length / 3;
       mesh.positions.push(
         first[0],
@@ -427,12 +668,33 @@ function addExtrudedPolygon(
       );
       mesh.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
       triangles += 2;
+      const u0 = runLength / WINDOW_TILE_METERS;
+      const u1 = (runLength + segmentLength) / WINDOW_TILE_METERS;
+      const vBottom = minHeight / FLOOR_HEIGHT_METERS;
+      const vTop = height / FLOOR_HEIGHT_METERS;
+      pushColor(mesh, wallColor);
+      pushColor(mesh, wallColor);
+      pushColor(mesh, wallColor);
+      pushColor(mesh, wallColor);
+      pushUv(mesh, u0, vBottom);
+      pushUv(mesh, u1, vBottom);
+      pushUv(mesh, u1, vTop);
+      pushUv(mesh, u0, vTop);
+      runLength += segmentLength;
     }
   }
   const addedTriangles = triangles;
   if (mesh.positions.length === startPositions) mesh.positions.length = startPositions;
   if (mesh.indices.length === startIndices) mesh.indices.length = startIndices;
   return addedTriangles;
+}
+
+function pushColor(mesh: MeshBuilder, color: RGB): void {
+  mesh.colors.push(color[0], color[1], color[2]);
+}
+
+function pushUv(mesh: MeshBuilder, u: number, v: number): void {
+  mesh.uvs.push(u, v);
 }
 
 function addQuad(
@@ -442,6 +704,7 @@ function addQuad(
   third: readonly [number, number],
   fourth: readonly [number, number],
   height: number,
+  color?: RGB,
 ): number {
   const base = mesh.positions.length / 3;
   mesh.positions.push(
@@ -459,16 +722,26 @@ function addQuad(
     fourth[1],
   );
   mesh.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  if (color) {
+    for (let vertex = 0; vertex < 4; vertex += 1) pushColor(mesh, color);
+  }
   return 2;
 }
 
 function builder(): MeshBuilder {
-  return { positions: [], indices: [] };
+  return { positions: [], indices: [], colors: [], uvs: [] };
 }
 
-function finalize(mesh: MeshBuilder): ChunkMeshData {
+function finalize(mesh: MeshBuilder, withColors: boolean, withUvs = false): ChunkMeshData {
   const positions = new Float32Array(mesh.positions);
   const indices = new Uint32Array(mesh.indices);
+  const vertexCount = positions.length / 3;
+  const colors =
+    withColors && mesh.colors.length === vertexCount * 3
+      ? new Float32Array(mesh.colors)
+      : undefined;
+  const uvs =
+    withUvs && mesh.uvs.length === vertexCount * 2 ? new Float32Array(mesh.uvs) : undefined;
   const normals = new Float32Array(positions.length);
   for (let index = 0; index + 2 < indices.length; index += 3) {
     const first = indices[index] * 3;
@@ -495,7 +768,7 @@ function finalize(mesh: MeshBuilder): ChunkMeshData {
     normals[index + 1] /= length;
     normals[index + 2] /= length;
   }
-  return { positions, normals, indices };
+  return { positions, normals, indices, ...(colors ? { colors } : {}), ...(uvs ? { uvs } : {}) };
 }
 
 function clamp(value: number, minimum: number, maximum: number): number {

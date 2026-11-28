@@ -107,6 +107,37 @@ const MAX_SMOKE_PUFFS = 90;
 const MAX_EXPLOSION_SPARKS = 60;
 const SIREN_SIGHT_METERS = 1_000;
 
+/**
+ * Grayscale window-grid texture multiplied by per-vertex building colors:
+ * walls render near-white (taking the vertex color), windows render darker
+ * so every facade reads as a building instead of a plain box.
+ */
+function createBuildingWindowTexture(): THREE.Texture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext('2d');
+  if (context) {
+    context.fillStyle = '#f2f2f0';
+    context.fillRect(0, 0, size, size);
+    context.fillStyle = '#9aa4ac';
+    const inset = Math.round(size * 0.18);
+    context.fillRect(inset, inset, size - inset * 2, size - inset * 2);
+    context.fillStyle = '#b8c2c8';
+    context.fillRect(inset + 4, inset + 4, size - inset * 2 - 8, Math.round(size * 0.18));
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+const BUILDING_WINDOWS_TEXTURE = createBuildingWindowTexture();
+
 const COLORS = {
   skyDay: new THREE.Color('#94c9e3'),
   skyNight: new THREE.Color('#091322'),
@@ -116,18 +147,27 @@ const COLORS = {
     side: THREE.DoubleSide,
   }),
   road: new THREE.MeshStandardMaterial({
-    color: '#30363a',
-    roughness: 0.92,
+    color: '#191b1d',
+    roughness: 0.95,
     side: THREE.DoubleSide,
   }),
   markings: new THREE.MeshStandardMaterial({
-    color: '#e7d27b',
-    roughness: 0.8,
+    color: '#ffffff',
+    roughness: 0.7,
+    vertexColors: true,
+    side: THREE.DoubleSide,
+  }),
+  sidewalk: new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    roughness: 0.95,
+    vertexColors: true,
     side: THREE.DoubleSide,
   }),
   building: new THREE.MeshStandardMaterial({
-    color: '#b6b1a8',
-    roughness: 0.9,
+    color: '#ffffff',
+    roughness: 0.85,
+    vertexColors: true,
+    map: BUILDING_WINDOWS_TEXTURE,
     side: THREE.DoubleSide,
   }),
   green: new THREE.MeshStandardMaterial({ color: '#53704a', roughness: 1, side: THREE.DoubleSide }),
@@ -339,6 +379,7 @@ export class WorldRenderer implements ChunkSink {
     this.addSurface(group, geometry.waters, COLORS.water);
     this.addSurface(group, geometry.roads, COLORS.road);
     this.addSurface(group, geometry.markings, COLORS.markings);
+    this.addSurface(group, geometry.sidewalks, COLORS.sidewalk);
     this.addSurface(group, geometry.buildings, COLORS.building);
     const chunk = { cell, group };
     this.positionChunk(chunk);
@@ -505,12 +546,14 @@ export class WorldRenderer implements ChunkSink {
       COLORS.ground,
       COLORS.road,
       COLORS.markings,
+      COLORS.sidewalk,
       COLORS.building,
       COLORS.green,
       COLORS.water,
     ]) {
       material.dispose();
     }
+    COLORS.building.map?.dispose();
   }
 
   private addSurface(
@@ -522,6 +565,12 @@ export class WorldRenderer implements ChunkSink {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
     geometry.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
+    if (data.colors && data.colors.length === data.positions.length) {
+      geometry.setAttribute('color', new THREE.BufferAttribute(data.colors, 3));
+    }
+    if (data.uvs && data.uvs.length === (data.positions.length / 3) * 2) {
+      geometry.setAttribute('uv', new THREE.BufferAttribute(data.uvs, 2));
+    }
     geometry.setIndex(new THREE.BufferAttribute(data.indices, 1));
     const mesh = new THREE.Mesh(geometry, material);
     mesh.matrixAutoUpdate = false;

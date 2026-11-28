@@ -22,7 +22,7 @@ import {
   type Camp1Event,
   type Json,
   type LedgerKeypair,
-} from '@openstreet-racer/shared';
+} from './ledger';
 
 const GAME_EVENT_TYPES = [
   'drive.session',

@@ -13,6 +13,13 @@ import {
 } from './driving-model';
 
 const MINIMUM_CHASSIS_START_HEIGHT = 0.5;
+/** Spawn probe: sphere radius (m) tested against building colliders. */
+const CLEAR_SPAWN_PROBE_RADIUS = 1.1;
+/** Spawn escape rings (m) when the requested spot is inside geometry. */
+const CLEAR_SPAWN_RING_RADII: readonly number[] = [2, 4, 7, 11, 16, 24];
+/** Damage immunity window (ms) right after a spawn, so solver settling
+ * never counts as a crash. */
+const SPAWN_GRACE_MS = 2_500;
 const GRAVITY = 9.81;
 /** Handbrake rear-axle deceleration target, in meters per second squared. */
 const HANDBRAKE_DECEL = 6;
@@ -38,6 +45,10 @@ export class RapierVehicle {
   private damage = 0;
   private lastImpactAtMs = 0;
   private simulatedTimeMs = 0;
+  private lastSpawnAtMs = 0;
+  private firstPlayerMoveAtMs = -1;
+  private roadAligned = false;
+  private spawnProtectionUntilMs = 0;
   private steeringState = 0;
   private handlingExtras: VehicleDefinition['handling'];
 
@@ -70,6 +81,17 @@ export class RapierVehicle {
 
   step(input: PlayerInput, deltaSeconds: number): CarState {
     const delta = clamp(deltaSeconds, 0, 1 / 30) || 1 / 60;
+    if (!this.roadAligned) {
+      const moving =
+        Math.abs(input.steer) > 0.05 || input.throttle > 0.05 || input.brake > 0.05;
+      if (moving && this.firstPlayerMoveAtMs < 0) this.firstPlayerMoveAtMs = this.simulatedTimeMs;
+      if (this.firstPlayerMoveAtMs >= 0) {
+        this.spawnProtectionUntilMs = Math.min(
+          this.spawnProtectionUntilMs,
+          this.firstPlayerMoveAtMs + 3_000,
+        );
+      }
+    }
     // Rapier's addForce/addTorque persist across steps, so per-step forces
     // (drag, body-language torques) must start from a clean slate.
     this.chassis.resetForces(true);
@@ -205,14 +227,52 @@ export class RapierVehicle {
     return this.snapshot();
   }
 
-  placeAt(position: Point2, headingRadians: number): void {
+  placeAt(position: Point2, headingRadians: number, fromRoadAlignment = false): void {
     const yaw = Math.PI - headingRadians;
-    this.chassis.setTranslation({ x: position.x, y: this.startHeight(), z: -position.y }, true);
+    const spawn = this.findClearSpawn(position);
+    this.chassis.setTranslation({ x: spawn.x, y: this.startHeight(), z: -spawn.y }, true);
     this.chassis.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
     this.chassis.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.chassis.setAngvel({ x: 0, y: 0, z: 0 }, true);
     this.steeringState = 0;
+    this.lastSpawnAtMs = this.simulatedTimeMs;
+    if (fromRoadAlignment) {
+      this.roadAligned = true;
+      this.spawnProtectionUntilMs = this.simulatedTimeMs + SPAWN_GRACE_MS;
+    }
     this.chassis.wakeUp();
+  }
+
+  /**
+   * Nudges a spawn point out of any building collider: OSM footprints
+   * sometimes overlap road centerlines, and spawning inside one made the
+   * solver eject the car with wreck-level impacts. Rings of candidate
+   * offsets are tested with a sphere probe until one is collision-free
+   * (the ground plane is excluded from the probe).
+   */
+  private findClearSpawn(position: Point2): Point2 {
+    const height = this.startHeight();
+    const probe = new RAPIER.Ball(CLEAR_SPAWN_PROBE_RADIUS);
+    const rotation = { x: 0, y: 0, z: 0, w: 1 };
+    const clear = (x: number, y: number): boolean => {
+      const center = { x, y: height + CLEAR_SPAWN_PROBE_RADIUS * 0.5, z: -y };
+      return (
+        this.world.intersectionWithShape(center, rotation, probe, undefined, undefined, undefined, this.ground) ===
+        null
+      );
+    };
+    if (clear(position.x, position.y)) return position;
+    for (const ring of CLEAR_SPAWN_RING_RADII) {
+      for (let spoke = 0; spoke < 8; spoke += 1) {
+        const angle = (spoke / 8) * Math.PI * 2;
+        const candidate = {
+          x: position.x + Math.cos(angle) * ring,
+          y: position.y + Math.sin(angle) * ring,
+        };
+        if (clear(candidate.x, candidate.y)) return candidate;
+      }
+    }
+    return position;
   }
 
   addChunk(cell: TileCell, geometry: ChunkGeometry): void {
@@ -251,6 +311,9 @@ export class RapierVehicle {
   reset(origin: LonLat): void {
     for (const key of this.chunkBodies.keys()) this.removeChunk(key);
     this.origin = { ...origin };
+    this.roadAligned = false;
+    this.firstPlayerMoveAtMs = -1;
+    this.spawnProtectionUntilMs = this.simulatedTimeMs + 30_000;
     this.placeAt({ x: 0, y: 0 }, 0);
     for (let wheel = 0; wheel < this.controller.numWheels(); wheel += 1) {
       this.controller.setWheelEngineForce(wheel, 0);
@@ -389,9 +452,16 @@ export class RapierVehicle {
     const velocity = this.chassis.linvel();
     const speedAfterStep = Math.hypot(velocity.x, velocity.z);
     const impact = speedBeforeStep - speedAfterStep;
-    if (speedBeforeStep < 7 || impact < 3.2 || this.simulatedTimeMs - this.lastImpactAtMs < 1_200)
+    if (
+      speedBeforeStep < 7 ||
+      impact < 3.2 ||
+      this.simulatedTimeMs - this.lastImpactAtMs < 1_200 ||
+      this.simulatedTimeMs - this.lastSpawnAtMs < SPAWN_GRACE_MS ||
+      this.simulatedTimeMs < this.spawnProtectionUntilMs
+    )
       return;
     this.damage = Math.min(100, this.damage + clamp((impact - 2.4) * 2.2, 4, 22));
+    console.log('OSR-DEBUG impact', impact.toFixed(1), 'damage', this.damage.toFixed(0), 'speedBefore', speedBeforeStep.toFixed(1));
     this.lastImpactAtMs = this.simulatedTimeMs;
     this.onImpact?.(impact);
   }

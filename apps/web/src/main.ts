@@ -64,6 +64,8 @@ const nearbyCount = element<HTMLElement>('nearby-count');
 const chatPanel = element<HTMLElement>('chat-panel');
 const chatClose = element<HTMLButtonElement>('chat-close');
 const chatLog = element<HTMLDivElement>('chat-log');
+const wreckCard = element<HTMLElement>('wreck-card');
+const wreckRespawn = element<HTMLButtonElement>('wreck-respawn');
 const chatForm = element<HTMLFormElement>('chat-form');
 const chatInput = element<HTMLInputElement>('chat-input');
 const networkStatus = element<HTMLElement>('network-status');
@@ -357,6 +359,11 @@ chatClose.addEventListener('click', () => {
   chatToggle.setAttribute('aria-expanded', 'false');
 });
 
+wreckRespawn.addEventListener('click', () => {
+  wreckCard.hidden = true;
+  respawnPlayer();
+});
+
 chatForm.addEventListener('submit', (event) => {
   event.preventDefault();
   if (!multiplayer?.sendChat(chatInput.value)) {
@@ -412,6 +419,8 @@ function connectMultiplayer(): void {
       gameMenu.setStatus(statusMessage);
     },
     onWrecked: (message) => {
+      console.log('OSR-DEBUG wrecked message', JSON.stringify(message));
+      wreckCard.hidden = false;
       wantedSystem.applyServerPursuit(0);
       latestPursuitUnits = [];
       latestPursuitWantedLevel = 0;

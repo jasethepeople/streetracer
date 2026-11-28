@@ -165,7 +165,7 @@ export class WorldRuntime {
     const lines = worldRoadLines(features, this.origin);
     const spawn = nearestRoadSpawn({ x: 0, y: 0 }, lines, 0, 150);
     if (!spawn) return;
-    this.vehicle.placeAt(spawn.point, spawn.headingRadians);
+    this.vehicle.placeAt(spawn.point, spawn.headingRadians, true);
     this.spawnAligned = true;
     onStatus('Started on a nearby street · real roads loaded');
   }

@@ -1173,6 +1173,9 @@ body[data-control-mode='touch'] .controls-help {
     opacity: 1;
   }
 }
+.wreck-card[hidden] {
+  display: none;
+}
 .wreck-card {
   position: fixed;
   inset: 0;

@@ -4,7 +4,7 @@
 // verifier (CAMP1-REFERENCE.md check 6), so GET /ledger/verify checks each
 // event's pubkey against the key its actor is bound to - not merely against
 // whatever key the event itself claims.
-import { Ledger, verifyLedgerFile, type Camp1Event, type LedgerVerification } from '@openstreet-racer/shared';
+import { Ledger, verifyLedgerFile, type Camp1Event, type LedgerVerification } from '@openstreet-racer/shared/ledger';
 
 export type { LedgerVerification };
 

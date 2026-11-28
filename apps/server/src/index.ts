@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readFile } from 'node:fs/promises';
 import type { Duplex } from 'node:stream';
 import WebSocket, { WebSocketServer, type RawData } from 'ws';
+import type { Camp1Event } from '@openstreet-racer/shared/ledger';
 import {
   CHAT_MESSAGES_PER_WINDOW,
   CHAT_WINDOW_MS,
@@ -27,7 +28,6 @@ import {
   ROOM_TILE_ZOOM,
   SERVER_BROADCAST_INTERVAL_MS,
   type ActiveMission,
-  type Camp1Event,
   type ClientMessage,
   type LonLat,
   type MissionKind,

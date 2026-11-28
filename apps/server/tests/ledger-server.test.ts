@@ -10,7 +10,7 @@ import { createGameServer } from '../src/index';
 import { PlayerStore } from '../src/player-store';
 import { CommunityRaceStore } from '../src/community-race-store';
 import { LedgerService } from '../src/ledger-service';
-import { verifyLedgerFile, ZERO_HASH, type Camp1Event, type Json } from '@openstreet-racer/shared';
+import { verifyLedgerFile, ZERO_HASH, type Camp1Event, type Json } from '@openstreet-racer/shared/ledger';
 
 const ORIGIN = { longitude: -104.9903, latitude: 39.7392 };
 const MISSION_OFFER: MissionOffer = {
@@ -265,7 +265,7 @@ describe('server ledger hooks and verify endpoint', () => {
     // except the actor->key binding passes, so the endpoint must reject it on
     // the binding alone (CAMP1-REFERENCE.md verification check 6).
     const { generateKeyPairSync } = await import('node:crypto');
-    const { canonicalJson, eventHash, signHash } = await import('@openstreet-racer/shared');
+    const { canonicalJson, eventHash, signHash } = await import('@openstreet-racer/shared/ledger');
     const foreign = generateKeyPairSync('ed25519');
     const foreignPublicHex = (
       foreign.publicKey.export({ format: 'der', type: 'spki' }) as Buffer
