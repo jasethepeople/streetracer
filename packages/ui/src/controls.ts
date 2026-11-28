@@ -13,6 +13,35 @@ const CONTROL_KEYS = new Set([
   ...HANDBRAKE_KEYS,
 ]);
 
+const GAMEPAD_DEADZONE = 0.15;
+const GAMEPAD_TRIGGER_THRESHOLD = 0.12;
+
+/** Minimal structural type so the mapping logic is testable without a DOM. */
+export interface GamepadLike {
+  readonly axes: readonly number[];
+  readonly buttons: readonly { pressed: boolean; value: number }[];
+}
+
+/**
+ * Standard-mapping gamepad -> PlayerInput. Matches the NVIDIA Shield
+ * controller and most Xbox/PlayStation pads in "standard" mode:
+ * left stick = steer, RT/A = throttle, LT/B = brake, X/RB = handbrake.
+ * D-pad also steers and drives for controllers without analog sticks.
+ */
+export function gamepadInputFromPad(pad: GamepadLike): PlayerInput {
+  const axisSteer = Math.abs(pad.axes[0] ?? 0) > GAMEPAD_DEADZONE ? pad.axes[0] : 0;
+  const dpadSteer = (button(pad, 15) ? 1 : 0) - (button(pad, 14) ? 1 : 0);
+  const steer = clamp(Math.abs(dpadSteer) > 0 ? dpadSteer : axisSteer, -1, 1);
+  const dpadUp = button(pad, 12) ? 1 : 0;
+  const dpadDown = button(pad, 13) ? 1 : 0;
+  return {
+    steer,
+    throttle: Math.min(1, Math.max(trigger(pad, 7) ? pad.buttons[7].value : 0, button(pad, 0) ? 1 : 0, dpadUp)),
+    brake: Math.min(1, Math.max(trigger(pad, 6) ? pad.buttons[6].value : 0, button(pad, 1) ? 1 : 0, dpadDown)),
+    handbrake: button(pad, 2) || button(pad, 5) ? 1 : 0,
+  };
+}
+
 export class InputController {
   private readonly pressed = new Set<string>();
   private touchVertical = 0;
@@ -21,12 +50,16 @@ export class InputController {
   private readonly knob: HTMLElement;
   private pointerId: number | null = null;
   private mode: 'keyboard' | 'touch' | 'both' = 'both';
+  private onGamepadChange: ((connected: boolean) => void) | null = null;
+  private gamepadConnected = false;
   private readonly keyDownHandler: (event: KeyboardEvent) => void;
   private readonly keyUpHandler: (event: KeyboardEvent) => void;
   private readonly blurHandler: () => void;
   private readonly pointerDownHandler: (event: PointerEvent) => void;
   private readonly pointerMoveHandler: (event: PointerEvent) => void;
   private readonly pointerUpHandler: (event: PointerEvent) => void;
+  private readonly gamepadConnectedHandler: () => void;
+  private readonly gamepadDisconnectedHandler: () => void;
 
   constructor(joystick: HTMLElement, knob: HTMLElement) {
     this.joystick = joystick;
@@ -37,6 +70,8 @@ export class InputController {
     this.pointerDownHandler = (event) => this.onPointerDown(event);
     this.pointerMoveHandler = (event) => this.onPointerMove(event);
     this.pointerUpHandler = (event) => this.onPointerUp(event);
+    this.gamepadConnectedHandler = () => this.setGamepadConnected(true);
+    this.gamepadDisconnectedHandler = () => this.setGamepadConnected(false);
     window.addEventListener('keydown', this.keyDownHandler);
     window.addEventListener('keyup', this.keyUpHandler);
     window.addEventListener('blur', this.blurHandler);
@@ -44,6 +79,10 @@ export class InputController {
     this.joystick.addEventListener('pointermove', this.pointerMoveHandler);
     this.joystick.addEventListener('pointerup', this.pointerUpHandler);
     this.joystick.addEventListener('pointercancel', this.pointerUpHandler);
+    window.addEventListener('gamepadconnected', this.gamepadConnectedHandler);
+    window.addEventListener('gamepaddisconnected', this.gamepadDisconnectedHandler);
+    // A pad may already be paired before we attach the listener.
+    this.setGamepadConnected(connectedGamepad() !== null);
   }
 
   read(): PlayerInput {
@@ -54,12 +93,32 @@ export class InputController {
       : 0;
     const touchThrottle = touchEnabled ? Math.max(this.touchVertical, 0) : 0;
     const touchBrake = touchEnabled ? Math.max(-this.touchVertical, 0) : 0;
+    const keyboardThrottle = keyboardEnabled ? Number(this.hasAny(FORWARD_KEYS)) : 0;
+    const keyboardBrake = keyboardEnabled ? Number(this.hasAny(BRAKE_KEYS)) : 0;
+    const pad = connectedGamepad();
+    const gamepad = pad ? gamepadInputFromPad(pad) : null;
     return {
-      steer: strongest(touchEnabled ? this.touchSteering : 0, keyboardSteering),
-      throttle: Math.max(keyboardEnabled ? Number(this.hasAny(FORWARD_KEYS)) : 0, touchThrottle),
-      brake: Math.max(keyboardEnabled ? Number(this.hasAny(BRAKE_KEYS)) : 0, touchBrake),
-      handbrake: keyboardEnabled ? Number(this.hasAny(HANDBRAKE_KEYS)) : 0,
+      steer: strongest3(
+        touchEnabled ? this.touchSteering : 0,
+        keyboardSteering,
+        gamepad?.steer ?? 0,
+      ),
+      throttle: Math.max(keyboardThrottle, touchThrottle, gamepad?.throttle ?? 0),
+      brake: Math.max(keyboardBrake, touchBrake, gamepad?.brake ?? 0),
+      handbrake: Math.max(
+        keyboardEnabled ? Number(this.hasAny(HANDBRAKE_KEYS)) : 0,
+        gamepad?.handbrake ?? 0,
+      ),
     };
+  }
+
+  get gamepadActive(): boolean {
+    return this.gamepadConnected;
+  }
+
+  setOnGamepadChange(listener: (connected: boolean) => void): void {
+    this.onGamepadChange = listener;
+    listener(this.gamepadConnected);
   }
 
   setMode(mode: 'keyboard' | 'touch' | 'both'): void {
@@ -76,7 +135,15 @@ export class InputController {
     this.joystick.removeEventListener('pointermove', this.pointerMoveHandler);
     this.joystick.removeEventListener('pointerup', this.pointerUpHandler);
     this.joystick.removeEventListener('pointercancel', this.pointerUpHandler);
+    window.removeEventListener('gamepadconnected', this.gamepadConnectedHandler);
+    window.removeEventListener('gamepaddisconnected', this.gamepadDisconnectedHandler);
     this.clearInput();
+  }
+
+  private setGamepadConnected(connected: boolean): void {
+    if (this.gamepadConnected === connected) return;
+    this.gamepadConnected = connected;
+    this.onGamepadChange?.(connected);
   }
 
   private hasAny(keys: Set<string>): boolean {
@@ -132,6 +199,39 @@ export class InputController {
   }
 }
 
+function connectedGamepad(): GamepadLike | null {
+  if (typeof navigator === 'undefined' || !navigator.getGamepads) return null;
+  for (const pad of navigator.getGamepads()) {
+    if (pad && pad.connected) return pad;
+  }
+  return null;
+}
+
+function button(pad: GamepadLike, index: number): boolean {
+  return pad.buttons[index]?.pressed === true;
+}
+
+function trigger(pad: GamepadLike, index: number): boolean {
+  return (pad.buttons[index]?.value ?? 0) > GAMEPAD_TRIGGER_THRESHOLD;
+}
+
+function strongest3(touch: number, keyboard: number, gamepad: number): number {
+  const candidates = [
+    [touch, Math.abs(touch)],
+    [keyboard, Math.abs(keyboard)],
+    [gamepad, Math.abs(gamepad)],
+  ] as const;
+  let best = 0;
+  let bestMagnitude = 0;
+  for (const [value, magnitude] of candidates) {
+    if (magnitude > bestMagnitude) {
+      best = value;
+      bestMagnitude = magnitude;
+    }
+  }
+  return best;
+}
+
 function keyName(event: KeyboardEvent): string {
   return event.code === 'Space' ? 'space' : event.key.toLowerCase();
 }
@@ -139,12 +239,8 @@ function keyName(event: KeyboardEvent): string {
 function isInteractiveTarget(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLElement &&
-    Boolean(target.closest('input, textarea, select, button, a, [contenteditable="true"]'))
+    target.closest('input, textarea, select, [contenteditable="true"]') !== null
   );
-}
-
-function strongest(touch: number, keyboard: number): number {
-  return Math.abs(touch) > Math.abs(keyboard) ? touch : keyboard;
 }
 
 function clamp(value: number, minimum: number, maximum: number): number {

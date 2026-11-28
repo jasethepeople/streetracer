@@ -161,6 +161,7 @@ masterVolume.value = String(vehicleAudio.volume);
 updateAudioControls();
 window.addEventListener('pointerdown', () => vehicleAudio.activate(), { once: true });
 window.addEventListener('keydown', () => vehicleAudio.activate(), { once: true });
+window.addEventListener('gamepadconnected', () => vehicleAudio.activate(), { once: true });
 masterVolume.addEventListener('input', () => {
   applySettings({ ...currentSettings, audioVolume: Number(masterVolume.value) });
 });

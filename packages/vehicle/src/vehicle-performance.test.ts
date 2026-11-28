@@ -39,10 +39,10 @@ async function measurePerformance(vehicleId: string): Promise<Performance> {
  * benchmark's single-run numbers to stay robust across machines.
  */
 const EXPECTED: Record<string, { zeroTo60Max: number; topSpeedMin: number; topSpeedMax: number }> = {
-  sedan: { zeroTo60Max: 8, topSpeedMin: 42, topSpeedMax: 50 },
-  truck: { zeroTo60Max: 18, topSpeedMin: 26, topSpeedMax: 33 },
-  'sports-car': { zeroTo60Max: 5.5, topSpeedMin: 54, topSpeedMax: 63 },
-  motorbike: { zeroTo60Max: 4, topSpeedMin: 43, topSpeedMax: 52 },
+  sedan: { zeroTo60Max: 5.5, topSpeedMin: 48, topSpeedMax: 54 },
+  truck: { zeroTo60Max: 10, topSpeedMin: 31, topSpeedMax: 36 },
+  'sports-car': { zeroTo60Max: 4, topSpeedMin: 62, topSpeedMax: 67 },
+  motorbike: { zeroTo60Max: 4, topSpeedMin: 45, topSpeedMax: 50 },
 };
 
 describe('vehicle performance and feel (raycast simulation)', () => {
