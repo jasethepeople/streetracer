@@ -54,6 +54,7 @@ const routeStatus = element<HTMLElement>('route-status');
 const routeClear = element<HTMLButtonElement>('route-clear');
 const worldStatus = element<HTMLElement>('world-status');
 const audioMute = element<HTMLButtonElement>('audio-mute');
+const fullscreenToggle = element<HTMLButtonElement>('fullscreen-toggle');
 const masterVolume = element<HTMLInputElement>('master-volume');
 const volumeValue = element<HTMLOutputElement>('volume-value');
 const locationButton = element<HTMLButtonElement>('use-location');
@@ -167,6 +168,28 @@ masterVolume.addEventListener('input', () => {
 });
 audioMute.addEventListener('click', () => {
   applySettings({ ...currentSettings, audioMuted: !vehicleAudio.muted });
+});
+
+function refreshFullscreenButton(): void {
+  const active = Boolean(document.fullscreenElement);
+  fullscreenToggle.textContent = active ? 'Exit fullscreen' : 'Fullscreen';
+  fullscreenToggle.setAttribute('aria-pressed', String(active));
+}
+fullscreenToggle.addEventListener('click', () => {
+  if (document.fullscreenElement) {
+    void document.exitFullscreen();
+  } else {
+    void document.documentElement.requestFullscreen();
+  }
+});
+document.addEventListener('fullscreenchange', refreshFullscreenButton);
+refreshFullscreenButton();
+
+// TV hint: let the player know a controller was picked up.
+controls.setOnGamepadChange((connected) => {
+  if (connected && statusMessage.startsWith('WASD')) {
+    statusMessage = 'Controller connected — left stick steers · A/RT gas · B/LT brake · X handbrake';
+  }
 });
 
 function startAt(location: LonLat, label: string, status: string): void {
@@ -680,6 +703,7 @@ async function initializeWorld(): Promise<void> {
     publishPlayerCar(runtime.reset(readGameState().origin));
     runtime.setImpactHandler((impactMetersPerSecond) => {
       wantedSystem.registerCollision(impactMetersPerSecond);
+      vehicleAudio.playImpact(impactMetersPerSecond);
     });
     if (currentProfile?.activeMission) renderActiveMission();
     statusMessage = 'Physics ready — streaming nearby streets';

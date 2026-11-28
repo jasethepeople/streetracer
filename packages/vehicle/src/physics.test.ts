@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { createVehicleState, stepVehicle } from './physics';
 import { getVehicleDefinition } from './catalog';import { LAUNCH_BOOST } from './driving-model';
 
+const sedanHandling = getVehicleDefinition('sedan').handling;
+const launchScale = sedanHandling.launchBoostScale ?? 1;
+
 const neutral = { steer: 0, throttle: 0, brake: 0, handbrake: 0 };
 const throttle = { steer: 0, throttle: 1, brake: 0, handbrake: 0 };
 
@@ -48,7 +51,10 @@ describe('deterministic vehicle stepper', () => {
 
   it('caps unusually large frame deltas', () => {
     const next = stepVehicle(createVehicleState(), { ...throttle, steer: 1 }, 1);
-    expect(next.speedMetersPerSecond).toBeCloseTo(((7200 / 1360) * 0.05) * (1 + LAUNCH_BOOST), 3);
+    expect(next.speedMetersPerSecond).toBeCloseTo(
+      ((sedanHandling.engineForce / sedanHandling.massKg) * 0.05) * (1 + LAUNCH_BOOST * launchScale),
+      3,
+    );
   });
 
   it('brakes forward motion and allows reverse after slowing down', () => {

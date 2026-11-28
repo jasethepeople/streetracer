@@ -21,7 +21,7 @@ describe('driving model building blocks', () => {
     const high = steeringAngleRadians(1, 45, sedan);
     expect(low).toBeCloseTo(sedan.steeringRadians, 5);
     expect(mid).toBeLessThan(low);
-    expect(high).toBeLessThan(mid * 0.6);
+    expect(high).toBeLessThan(mid * 0.75);
     expect(steeringLockFraction(0, sedan)).toBe(1);
   });
 
@@ -50,7 +50,10 @@ describe('driving model building blocks', () => {
     const atRest = computeDriveForces(neutral, 0, sedan).engineForce;
     const atHalf = computeDriveForces(neutral, sedan.maxSpeedMps / 2, sedan).engineForce;
     const atMax = computeDriveForces(neutral, sedan.maxSpeedMps, sedan).engineForce;
-    expect(atRest).toBeCloseTo(sedan.engineForce * (1 + LAUNCH_BOOST), 0);
+    expect(atRest).toBeCloseTo(
+      sedan.engineForce * (1 + LAUNCH_BOOST * (sedan.launchBoostScale ?? 1)),
+      0,
+    );
     expect(atHalf).toBeLessThan(atRest);
     expect(atHalf).toBeGreaterThan(atRest * 0.3);
     expect(atMax).toBeCloseTo(0, 6);

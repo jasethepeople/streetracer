@@ -42,7 +42,7 @@ const EXPECTED: Record<string, { zeroTo60Max: number; topSpeedMin: number; topSp
   sedan: { zeroTo60Max: 5.5, topSpeedMin: 48, topSpeedMax: 54 },
   truck: { zeroTo60Max: 10, topSpeedMin: 31, topSpeedMax: 36 },
   'sports-car': { zeroTo60Max: 4, topSpeedMin: 62, topSpeedMax: 67 },
-  motorbike: { zeroTo60Max: 4, topSpeedMin: 45, topSpeedMax: 50 },
+  motorbike: { zeroTo60Max: 4, topSpeedMin: 50, topSpeedMax: 56 },
 };
 
 describe('vehicle performance and feel (raycast simulation)', () => {

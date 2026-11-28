@@ -11,8 +11,35 @@ interface AudioPreferences {
 export interface VehicleAudioLevels {
   readonly engineFrequencyHz: number;
   readonly engineGain: number;
+  readonly engineSubGain: number;
   readonly tireGain: number;
+  readonly tireFrequencyHz: number;
   readonly ambienceGain: number;
+}
+
+/**
+ * Simulated gear ratios: speed breakpoints where the engine note drops as if
+ * shifting up. Within each gear the rev fraction rises with speed so the
+ * pitch climbs, falls back at the shift, and climbs again.
+ */
+const GEAR_TOP_SPEEDS_MPS = [11, 20, 31, 44, 60, 78];
+const ENGINE_IDLE_HZ = 46;
+const ENGINE_REV_RANGE_HZ = 128;
+
+export function engineGear(speedMetersPerSecond: number): { gear: number; revFraction: number } {
+  let gear = 0;
+  let floor = 0;
+  for (let index = 0; index < GEAR_TOP_SPEEDS_MPS.length; index += 1) {
+    const top = GEAR_TOP_SPEEDS_MPS[index];
+    if (speedMetersPerSecond < top || index === GEAR_TOP_SPEEDS_MPS.length - 1) {
+      gear = index;
+      break;
+    }
+    floor = top;
+  }
+  const span = Math.max(1, GEAR_TOP_SPEEDS_MPS[gear] - floor);
+  const revFraction = clamp((speedMetersPerSecond - floor) / span, 0, 1);
+  return { gear, revFraction };
 }
 
 export function vehicleAudioLevels(
@@ -26,20 +53,34 @@ export function vehicleAudioLevels(
   const lateralSpeed =
     car.velocity.x * Math.cos(car.headingRadians) - car.velocity.y * Math.sin(car.headingRadians);
   const slip = Math.min(1, Math.abs(lateralSpeed) / Math.max(4, forwardSpeed * 0.3));
-  const engineFrequencyHz = 58 + Math.min(forwardSpeed, 38) * 6.4 + input.throttle * 26;
-  const engineGain = Math.min(0.12, 0.012 + forwardSpeed * 0.0015 + input.throttle * 0.035);
-  const tireGain = Math.min(
-    0.045,
-    forwardSpeed * (0.00035 + slip * 0.0018) + input.handbrake * 0.012,
+  const { revFraction } = engineGear(forwardSpeed);
+  // Throttle blips the revs above what road speed alone implies.
+  const revsWithThrottle = Math.min(1.15, revFraction + input.throttle * 0.18);
+  const engineFrequencyHz =
+    ENGINE_IDLE_HZ + revsWithThrottle * ENGINE_REV_RANGE_HZ + input.throttle * 8;
+  const engineGain = Math.min(
+    0.2,
+    0.028 + revsWithThrottle * 0.055 + input.throttle * 0.05 + slip * 0.02,
   );
-  const ambienceGain = Math.min(0.012, 0.002 + forwardSpeed * 0.00018);
-  return { engineFrequencyHz, engineGain, tireGain, ambienceGain };
+  const engineSubGain = engineGain * 0.55;
+  // Screech: sharp slip threshold then a steep climb, so light cornering stays
+  // quiet and committed slides howl.
+  const screech = Math.max(0, slip - 0.28) / 0.72;
+  const tireGain = Math.min(
+    0.11,
+    screech * screech * (0.05 + Math.min(forwardSpeed, 30) * 0.0022) + input.handbrake * 0.03,
+  );
+  const tireFrequencyHz = 900 + screech * 520 + Math.min(forwardSpeed, 30) * 6;
+  const ambienceGain = Math.min(0.024, 0.0015 + (forwardSpeed / 45) ** 2 * 0.024);
+  return { engineFrequencyHz, engineGain, engineSubGain, tireGain, tireFrequencyHz, ambienceGain };
 }
 
 export class VehicleAudio {
   private context: AudioContext | null = null;
   private master: GainNode | null = null;
   private engine: OscillatorNode | null = null;
+  private engineSub: OscillatorNode | null = null;
+  private engineSubGain: GainNode | null = null;
   private engineHarmonic: OscillatorNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
   private engineGain: GainNode | null = null;
@@ -53,6 +94,7 @@ export class VehicleAudio {
   private sirenLfo: OscillatorNode | null = null;
   private sirenLfoGain: GainNode | null = null;
   private sirenActive = false;
+  private noiseBuffer: AudioBuffer | null = null;
   private preferences: AudioPreferences = readPreferences();
 
   get volume(): number {
@@ -88,6 +130,15 @@ export class VehicleAudio {
     engineGain.connect(master);
     engine.start();
 
+    const subGain = context.createGain();
+    subGain.gain.value = 0.5;
+    const engineSub = context.createOscillator();
+    engineSub.type = 'square';
+    engineSub.frequency.value = 29;
+    engineSub.connect(subGain);
+    subGain.connect(engineFilter);
+    engineSub.start();
+
     const harmonicGain = context.createGain();
     harmonicGain.gain.value = 0.28;
     const engineHarmonic = context.createOscillator();
@@ -106,8 +157,8 @@ export class VehicleAudio {
     tireSource.loop = true;
     const tireFilter = context.createBiquadFilter();
     tireFilter.type = 'bandpass';
-    tireFilter.frequency.value = 820;
-    tireFilter.Q.value = 0.7;
+    tireFilter.frequency.value = 1100;
+    tireFilter.Q.value = 2.4;
     const tireGain = context.createGain();
     tireGain.gain.value = 0;
     tireSource.connect(tireFilter);
@@ -149,6 +200,8 @@ export class VehicleAudio {
     this.context = context;
     this.master = master;
     this.engine = engine;
+    this.engineSub = engineSub;
+    this.engineSubGain = subGain;
     this.engineHarmonic = engineHarmonic;
     this.engineFilter = engineFilter;
     this.engineGain = engineGain;
@@ -157,10 +210,47 @@ export class VehicleAudio {
     this.tireGain = tireGain;
     this.ambienceFilter = ambienceFilter;
     this.ambienceGain = ambienceGain;
+    this.noiseBuffer = noiseBuffer;
     this.sirenOscillator = sirenOscillator;
     this.sirenGain = sirenGain;
     this.sirenLfo = sirenLfo;
     this.sirenLfoGain = sirenLfoGain;
+  }
+
+  /** Transient crash thump: low sine drop plus a filtered noise burst. */
+  playImpact(strengthMetersPerSecond: number): void {
+    const context = this.context;
+    if (!context || !this.master) return;
+    if (context.state === 'suspended') void context.resume();
+    const now = context.currentTime;
+    const strength = clamp(strengthMetersPerSecond / 8, 0.15, 1);
+
+    const thump = context.createOscillator();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(120, now);
+    thump.frequency.exponentialRampToValueAtTime(36, now + 0.22);
+    const thumpGain = context.createGain();
+    thumpGain.gain.setValueAtTime(0.3 * strength, now);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    thump.connect(thumpGain);
+    thumpGain.connect(this.master);
+    thump.start(now);
+    thump.stop(now + 0.32);
+
+    const burst = context.createBufferSource();
+    burst.buffer = this.noiseBuffer;
+    const burstFilter = context.createBiquadFilter();
+    burstFilter.type = 'lowpass';
+    burstFilter.frequency.setValueAtTime(1600 * strength + 300, now);
+    burstFilter.frequency.exponentialRampToValueAtTime(120, now + 0.2);
+    const burstGain = context.createGain();
+    burstGain.gain.setValueAtTime(0.22 * strength, now);
+    burstGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    burst.connect(burstFilter);
+    burstFilter.connect(burstGain);
+    burstGain.connect(this.master);
+    burst.start(now);
+    burst.stop(now + 0.26);
   }
 
   setSiren(active: boolean): void {
@@ -173,6 +263,7 @@ export class VehicleAudio {
   update(car: CarState, input: PlayerInput): void {
     const context = this.context;
     if (!context || !this.engine || !this.engineHarmonic || !this.engineFilter) return;
+    if (!this.engineSub || !this.engineSubGain || !this.tireFilter) return;
     if (context.state === 'suspended') void context.resume();
     const levels = vehicleAudioLevels(car, input);
     const now = context.currentTime;
@@ -180,13 +271,15 @@ export class VehicleAudio {
       0,
       car.velocity.x * Math.sin(car.headingRadians) + car.velocity.y * Math.cos(car.headingRadians),
     );
-    this.engine.frequency.setTargetAtTime(levels.engineFrequencyHz, now, 0.09);
-    this.engineHarmonic.frequency.setTargetAtTime(levels.engineFrequencyHz * 2, now, 0.09);
-    this.engineFilter.frequency.setTargetAtTime(230 + forwardSpeed * 34, now, 0.12);
-    this.engineGain?.gain.setTargetAtTime(levels.engineGain, now, 0.12);
-    this.tireFilter?.frequency.setTargetAtTime(620 + forwardSpeed * 42, now, 0.15);
-    this.tireGain?.gain.setTargetAtTime(levels.tireGain, now, 0.16);
-    this.ambienceFilter?.frequency.setTargetAtTime(180 + forwardSpeed * 12, now, 0.2);
+    this.engine.frequency.setTargetAtTime(levels.engineFrequencyHz, now, 0.07);
+    this.engineHarmonic.frequency.setTargetAtTime(levels.engineFrequencyHz * 2, now, 0.07);
+    this.engineSub.frequency.setTargetAtTime(levels.engineFrequencyHz * 0.5, now, 0.07);
+    this.engineSubGain.gain.setTargetAtTime(levels.engineSubGain, now, 0.1);
+    this.engineFilter.frequency.setTargetAtTime(260 + forwardSpeed * 42, now, 0.12);
+    this.engineGain?.gain.setTargetAtTime(levels.engineGain, now, 0.1);
+    this.tireFilter.frequency.setTargetAtTime(levels.tireFrequencyHz, now, 0.1);
+    this.tireGain?.gain.setTargetAtTime(levels.tireGain, now, 0.09);
+    this.ambienceFilter?.frequency.setTargetAtTime(220 + forwardSpeed * 16, now, 0.2);
     this.ambienceGain?.gain.setTargetAtTime(levels.ambienceGain, now, 0.2);
   }
 
@@ -211,6 +304,7 @@ export class VehicleAudio {
 
   destroy(): void {
     this.engine?.stop();
+    this.engineSub?.stop();
     this.engineHarmonic?.stop();
     this.tireSource?.stop();
     this.sirenLfo?.stop();

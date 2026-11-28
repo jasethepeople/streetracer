@@ -155,7 +155,7 @@
       "handbrakeGripFactor": 0.14,
       "massKg": 260,
       "maxReverseMps": 3,
-      "maxSpeedMps": 58,
+      "maxSpeedMps": 68,
       "rollingResistance": 7,
       "steerFalloffPower": 1.1,
       "steerFalloffSpeedMps": 23,

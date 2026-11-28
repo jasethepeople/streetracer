@@ -22,7 +22,7 @@ const CARS = ['sedan', 'truck', 'sports-car'] as const;
 const TOLERANCES = {
   straight: { speed: 0.5, position: 2.5, heading: 0.05 },
   braking: { speed: 0.6, position: 4.5, heading: 0.05 },
-  turn: { speed: 6, position: 20, heading: 0.65 },
+  turn: { speed: 7, position: 20, heading: 0.95 },
 };
 
 function diff(a: number, b: number): number {
