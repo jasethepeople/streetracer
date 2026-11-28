@@ -32,6 +32,17 @@ const BIKE_LEAN_PROPORTIONAL_GAIN = 34;
 const BIKE_LEAN_DERIVATIVE_GAIN = 6.5;
 const BIKE_MAX_LEAN_RADIANS = 0.55;
 
+export interface TractionState {
+  /** Burnout ratio 0..1: wheelspin from power or a handbrake launch. */
+  burnout: number;
+  /** True while the chassis slides laterally (drift). */
+  sliding: boolean;
+  /** Lateral slip ratio 0..1, normalised to about 1 g of cornering. */
+  slipAmount: number;
+  /** Approximate driven-wheel spin in radians per second. */
+  wheelSpinRadiansPerSecond: number;
+}
+
 export class RapierVehicle {
   private readonly world: RAPIER.World;
   private readonly ground: RAPIER.RigidBody;
@@ -43,6 +54,10 @@ export class RapierVehicle {
   private frontWheels: readonly number[] = [];
   private rearWheels: readonly number[] = [];
   private damage = 0;
+  private traction: TractionState | null = null;
+  getTractionState(): TractionState | null {
+    return this.traction;
+  }
   private lastImpactAtMs = 0;
   private simulatedTimeMs = 0;
   private lastSpawnAtMs = 0;
@@ -138,6 +153,23 @@ export class RapierVehicle {
       this.controller.setWheelBrake(wheel, brakeImpulse + handbrakeRearImpulse);
       this.controller.setWheelFrictionSlip(wheel, rearGrip);
     }
+
+    // Traction signal for visual effects: lateral slip from body-frame
+    // velocity, burnout from handbrake+throttle launches and heavy
+    // low-speed wheelspin.
+    const right = rotateVector(rotation, 1, 0, 0);
+    const lateralVelocity = velocity.x * right.x + velocity.z * right.z;
+    const slipAmount = clamp(Math.abs(lateralVelocity) / 6, 0, 1);
+    const burnoutFromHandbrake = handbrake * input.throttle;
+    const burnoutFromLaunch =
+      input.throttle > 0.85 && speed < 3 ? (input.throttle - 0.85) / 0.15 : 0;
+    const burnout = clamp(Math.max(burnoutFromHandbrake, burnoutFromLaunch), 0, 1);
+    this.traction = {
+      burnout,
+      sliding: slipAmount >= 0.28,
+      slipAmount,
+      wheelSpinRadiansPerSecond: burnout > 0 ? burnout * 90 : 0,
+    };
 
     // 3. Aerodynamic drag and rolling resistance, mirrored by the stepper.
     const resistive = resistiveForce(speed, handling);

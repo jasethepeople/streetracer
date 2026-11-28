@@ -12,6 +12,7 @@ import {
 import type { ChunkGeometry, TileCell } from '@openstreet-racer/world';
 import { lonLatToLocalMeters } from '@openstreet-racer/world';
 import { getVehicleDefinition } from '@openstreet-racer/vehicle/catalog';
+import type { TractionState } from '@openstreet-racer/vehicle/rapier';
 import type { ChunkSink } from './chunk-streamer';
 import {
   advanceChaseCameraFromCar,
@@ -87,17 +88,9 @@ interface PoliceCarView {
   heading: number;
 }
 
-interface Puff {
-  position: THREE.Vector3;
-  velocity: THREE.Vector3;
-  ageSeconds: number;
-  lifetimeSeconds: number;
-  sizeMeters: number;
-  color: THREE.Color;
-}
 
-const MAX_PIXEL_RATIO = 1.25;
-const MAX_REMOTE_CARS = 48;
+const MAX_PIXEL_RATIO = 1.25;const MAX_REMOTE_CARS = 48;
+
 const REMOTE_CAR_DRAW_DISTANCE_METERS = 4_500;
 const REMOTE_LABEL_DISTANCE_METERS = 1_800;
 const AMBIENT_DRAW_DISTANCE_METERS = 2_200;
@@ -138,6 +131,7 @@ function createBuildingWindowTexture(): THREE.Texture {
 
 const BUILDING_WINDOWS_TEXTURE = createBuildingWindowTexture();
 
+
 const COLORS = {
   skyDay: new THREE.Color('#94c9e3'),
   skyNight: new THREE.Color('#091322'),
@@ -147,7 +141,7 @@ const COLORS = {
     side: THREE.DoubleSide,
   }),
   road: new THREE.MeshStandardMaterial({
-    color: '#191b1d',
+    color: '#30363a',
     roughness: 0.95,
     side: THREE.DoubleSide,
   }),
@@ -177,6 +171,62 @@ const COLORS = {
     side: THREE.DoubleSide,
   }),
 };
+export type ChunkSurfaceKey = 'ground' | 'greens' | 'waters' | 'roads' | 'markings' | 'buildings';
+
+/**
+ * One fresh material instance per surface key per call, so chunks and tests
+ * never share mutable material state across surfaces.
+ */
+export const CHUNK_SURFACE_MATERIALS: readonly [
+  ChunkSurfaceKey,
+  () => THREE.MeshStandardMaterial,
+][] = [
+  ['ground', () => COLORS.ground.clone()],
+  ['greens', () => COLORS.green.clone()],
+  ['waters', () => COLORS.water.clone()],
+  ['roads', () => COLORS.road.clone()],
+  ['markings', () => COLORS.markings.clone()],
+  ['buildings', () => COLORS.building.clone()],
+];
+
+export interface SmokeEmissionPlan {
+  tires: { axle: 'front' | 'rear'; intensity: number }[];
+  engineIntensity: number;
+}
+
+const BURNOUT_INTENSITY_THRESHOLD = 0.12;
+const SLIDE_INTENSITY_THRESHOLD = 0.28;
+const HARD_SLIP_THRESHOLD = 0.55;
+const FRONT_SLIP_RATIO = 0.7;
+
+export function engineSmokeIntensity(damage: number): number {
+  return Math.max(0, Math.min(1, (damage - 65) / 35));
+}
+
+export function planSmokeEmission(
+  traction: TractionState | null,
+  damage: number,
+): SmokeEmissionPlan {
+  const plan: SmokeEmissionPlan = {
+    tires: [],
+    engineIntensity: engineSmokeIntensity(damage),
+  };
+  if (!traction) return plan;
+  const rear =
+    traction.sliding && traction.slipAmount >= SLIDE_INTENSITY_THRESHOLD
+      ? Math.max(traction.burnout, traction.slipAmount)
+      : traction.burnout;
+  if (rear >= BURNOUT_INTENSITY_THRESHOLD) {
+    plan.tires.push({ axle: 'rear', intensity: Math.min(1, rear) });
+  }
+  if (traction.sliding && traction.slipAmount >= HARD_SLIP_THRESHOLD) {
+    plan.tires.push({
+      axle: 'front',
+      intensity: Math.min(1, traction.slipAmount * FRONT_SLIP_RATIO),
+    });
+  }
+  return plan;
+}
 
 export class WorldRenderer implements ChunkSink {
   private readonly scene = new THREE.Scene();
@@ -232,6 +282,11 @@ export class WorldRenderer implements ChunkSink {
   private readonly ambientLight = new THREE.HemisphereLight('#d7efff', '#333626', 1.1);
   private readonly sun = new THREE.DirectionalLight('#fff0c5', 2.2);
   private readonly currentSky = COLORS.skyNight.clone();
+  private traction: TractionState | null = null;
+
+  setTractionState(traction: TractionState | null): void {
+    this.traction = traction;
+  }
   private readonly chunks = new Map<string, RenderChunk>();
   private readonly debugOverlay: HTMLElement;
   private origin: LonLat = { longitude: -104.9903, latitude: 39.7392 };
@@ -469,6 +524,11 @@ export class WorldRenderer implements ChunkSink {
     this.car.position.copy(target);
     this.car.rotation.set(0, Math.PI - player.headingRadians, 0);
     this.updateWheels(player.wheels);
+    const smokePlan = planSmokeEmission(this.traction, player.damage ?? 0);
+    if (smokePlan.engineIntensity > 0) this.spawnEngineSmoke(target, player.damage ?? 0);
+    for (const tire of smokePlan.tires) {
+      this.spawnTireSmoke(target, tire.axle, tire.intensity);
+    }
     const hoodView = this.cameraMode === 'hood';
     const chase = this.updateChaseCameraState(player, deltaSeconds);
     const localCameraOffset = hoodView
@@ -1153,7 +1213,7 @@ export class WorldRenderer implements ChunkSink {
   }
 
   private spawnEngineSmoke(origin: THREE.Vector3, damage: number): void {
-    const intensity = Math.max(0, Math.min(1, (damage - 65) / 35));
+    const intensity = engineSmokeIntensity(damage);
     if (intensity <= 0) return;
     if (Math.random() > intensity * 0.55) return;
     if (this.smokePuffs.length >= MAX_SMOKE_PUFFS) return;
@@ -1169,6 +1229,33 @@ export class WorldRenderer implements ChunkSink {
       sizeMeters: 0.9 + intensity * 0.8,
       color: new THREE.Color(intensity > 0.75 ? 0x222222 : 0x8a8a8a),
     });
+  }
+  private spawnTireSmoke(
+    origin: THREE.Vector3,
+    axle: 'front' | 'rear',
+    intensity: number,
+  ): void {
+    if (intensity <= 0) return;
+    if (Math.random() > intensity * 0.8) return;
+    if (this.smokePuffs.length >= MAX_SMOKE_PUFFS) return;
+    const localZ = axle === 'rear' ? -1.35 : 1.35;
+    for (const localX of [-0.78, 0.78]) {
+      if (this.smokePuffs.length >= MAX_SMOKE_PUFFS) break;
+      this.smokePuffs.push({
+        position: origin
+          .clone()
+          .add(new THREE.Vector3(localX, 0.3, localZ).applyQuaternion(this.car.quaternion)),
+        velocity: new THREE.Vector3(
+          (Math.random() - 0.5) * 1.2,
+          0.6 + Math.random() * 0.8,
+          (Math.random() - 0.5) * 1.2,
+        ),
+        ageSeconds: 0,
+        lifetimeSeconds: 0.7 + Math.random() * 0.6,
+        sizeMeters: 0.7 + intensity * 0.9,
+        color: new THREE.Color(0xb9bec4),
+      });
+    }
   }
 
   private updateWheels(wheels: GameState['cars'][number]['wheels']): void {

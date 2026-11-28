@@ -1,6 +1,12 @@
-# OpenStreetRacer
+# Mystreets
 
-OpenStreetRacer is a free, open-source browser driving game on real OpenStreetMap streets. The browser renders a Three.js world from z14 OpenFreeMap vector tiles, streams roads and buildings around a Rapier-simulated vehicle, and shares deterministic OSM traffic, pedestrians, and traffic signals through the multiplayer server. The Driver menu adds real-world delivery, taxi, time-trial, and checkpoint-race missions; server-validated rewards, vehicle purchases, repairs, area scores, and race times; and settings for graphics, controls, audio, and language. The MapLibre view remains as a minimap. All vehicle visuals are original procedural shapes; no commercial-game assets, names, sounds, or code are used.
+> The people's streets. Fork it. Own it. Drive your streets.
+
+**Mystreets** is an open platform for real-world driving games built on OpenStreetMap — forkable, moddable, community-governed. **StreetRacer** is its first reference game/distro, analogous to a Linux distribution: it demonstrates the platform's full feature set and ships the reference implementations the platform kernel keeps stable.
+
+## StreetRacer (reference game)
+
+StreetRacer is a free, open-source browser driving game on real OpenStreetMap streets. The browser renders a Three.js world from z14 OpenFreeMap vector tiles, streams roads and buildings around a Rapier-simulated vehicle, and shares deterministic OSM traffic, pedestrians, and traffic signals through the multiplayer server. The Driver menu adds real-world delivery, taxi, time-trial, and checkpoint-race missions; server-validated rewards, vehicle purchases, repairs, area scores, and race times; and settings for graphics, controls, audio, and language. The MapLibre view remains as a minimap. All vehicle visuals are original procedural shapes; no commercial-game assets, names, sounds, or code are used.
 
 ## Run locally
 
@@ -66,6 +72,16 @@ The repository includes CI, a `main`-branch Pages deploy, and pull-request previ
 
 OpenFreeMap's public Liberty vector style needs no key. Nominatim is queried only on explicit city-search submission; requests are delayed, cached in memory, and limited to at most one per second. Browsers cannot set a custom `User-Agent`, so the app sends its origin as the `Referer` and the normal browser User-Agent. If Nominatim changes its policy or blocks browser searches, the geocoder can be replaced without changing the map or game packages.
 
-## License and data
+## Legal and licensing
 
-The code is licensed under **GNU AGPL-3.0-or-later**; see `LICENSE`. OpenStreetMap data is © OpenStreetMap contributors and is available under the ODbL. MapLibre GL JS is BSD-3-Clause, Three.js is MIT, and Rapier is Apache-2.0. OpenFreeMap and OpenMapTiles attribution remains visible alongside the required OSM credit.The code is licensed under **GNU AGPL-3.0-or-later**; see `LICENSE`. OpenStreetMap data is © OpenStreetMap contributors and is available under the ODbL. MapLibre GL JS is BSD-3-Clause, Three.js is MIT, and Rapier is Apache-2.0. OpenFreeMap and OpenMapTiles attribution remains visible alongside the required OSM credit. Full data, library, and asset-licensing details (including the CC0/CC-BY policy for contributed assets) live in `docs/CREDITS.md`.
+- **License:** the code is licensed under **GNU AGPL-3.0-or-later**; see [`LICENSE`](LICENSE).
+- **Trademark:** the Mystreets name and logo are controlled marks under a Linux-style policy; see [`TRADEMARKS.md`](TRADEMARKS.md). Forks are allowed; brand hijacking is not.
+- **Contributing:** see [`CONTRIBUTING.md`](CONTRIBUTING.md). Every commit must carry a `Signed-off-by` line (DCO 1.1) — use `git commit -s`. There is no CLA.
+- **Governance:** see [`GOVERNANCE.md`](GOVERNANCE.md) — BDFL now, maintainers next, foundation later; the `.roadpack` world format evolves through RFCs.
+- **Data:** OpenStreetMap data is © OpenStreetMap contributors, available under the ODbL; attribution remains visible in the game. Full data, library, and asset-licensing details (including the CC0/CC-BY policy for contributed assets) live in `docs/legal/LICENSING.md` and `docs/CREDITS.md`.
+
+**Do not contribute** Google Street View or other proprietary scraped imagery, map data, or game assets. The platform's world is built from OpenStreetMap and openly licensed media only (for street-level imagery, see Mapillary, KartaView, and Panoramax, which license their imagery openly).
+
+## Positioning
+
+Mystreets is an open platform for real-world driving games built on OpenStreetMap — forkable, moddable, community-governed. StreetRacer is its first reference game. City Packs (`.roadpack` worlds) are the distribution format for sharing places; the platform kernel is governed by RFCs, and everything above the kernel moves fast.

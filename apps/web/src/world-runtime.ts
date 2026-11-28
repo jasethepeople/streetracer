@@ -8,7 +8,6 @@ import type {
   WorldSnapshot,
 } from '@openstreet-racer/shared';
 import {
-  nearestRoadSpawn,
   lonLatToLocalMeters,
   tileCellAt,
   WORLD_TILE_ZOOM,
@@ -146,6 +145,7 @@ export class WorldRuntime {
   ): void {
     const stats = this.chunks.getStats();
     this.renderer.setStreamStats(stats, this.vehicle.chunkCount);
+    this.renderer.setTractionState(this.vehicle.getTractionState());
     this.renderer.updateAmbientWorld(this.worldSnapshot, state.origin);
     this.renderer.render(state, elapsedSeconds, deltaSeconds, remotePlayers);
   }
@@ -155,15 +155,19 @@ export class WorldRuntime {
     features: readonly WorldFeature[],
     onStatus: (message: string) => void,
   ): void {
-    if (
-      this.spawnAligned ||
-      this.playerMoved ||
-      cellKey !== tileCellAt(this.origin, WORLD_TILE_ZOOM).key
-    ) {
+    if (this.spawnAligned || cellKey !== tileCellAt(this.origin, WORLD_TILE_ZOOM).key) {
       return;
     }
-    const lines = worldRoadLines(features, this.origin);
-    const spawn = nearestRoadSpawn({ x: 0, y: 0 }, lines, 0, 150);
+    const pose = this.vehicle.snapshot();
+    const spawn = planSpawnAlignment({
+      centerFeatures: features,
+      origin: this.origin,
+      pose: {
+        position: { x: pose.position.x, y: pose.position.y },
+        speedMetersPerSecond: Math.hypot(pose.velocity.x, pose.velocity.y),
+      },
+      playerMoved: this.playerMoved,
+    });
     if (!spawn) return;
     this.vehicle.placeAt(spawn.point, spawn.headingRadians, true);
     this.spawnAligned = true;
@@ -188,7 +192,7 @@ export class WorldRuntime {
   private rendererDebugVisible = false;
 }
 
-function worldRoadLines(features: readonly WorldFeature[], origin: LonLat): Point2[][] {
+export function worldRoadLines(features: readonly WorldFeature[], origin: LonLat): Point2[][] {
   const lines: Point2[][] = [];
   for (const feature of features) {
     if (feature.layer !== 'transportation') continue;
@@ -207,4 +211,152 @@ function worldRoadLines(features: readonly WorldFeature[], origin: LonLat): Poin
     }
   }
   return lines;
+}
+
+export function worldBuildingRings(
+  features: readonly WorldFeature[],
+  origin: LonLat,
+): Point2[][] {
+  const rings: Point2[][] = [];
+  for (const feature of features) {
+    if (feature.layer !== 'building') continue;
+    const geometry = feature.geometry;
+    const polygons =
+      geometry.type === 'Polygon'
+        ? [geometry.coordinates]
+        : geometry.type === 'MultiPolygon'
+          ? geometry.coordinates
+          : [];
+    for (const polygon of polygons) {
+      const outer = polygon[0];
+      if (!outer || outer.length < 3) continue;
+      rings.push(
+        outer.map(([longitude, latitude]) => lonLatToLocalMeters({ longitude, latitude }, origin)),
+      );
+    }
+  }
+  return rings;
+}
+
+export function pointInRing(point: Point2, ring: readonly Point2[]): boolean {
+  let inside = false;
+  for (let index = 0, j = ring.length - 1; index < ring.length; j = index, index += 1) {
+    const a = ring[index];
+    const b = ring[j];
+    if (!a || !b) continue;
+    const intersects =
+      a.y > point.y !== b.y > point.y &&
+      point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y) + a.x;
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+
+/** Minimum clearance (meters) a spawn point must keep from building footprints. */
+export const SPAWN_BUILDING_CLEARANCE_METERS = 4;
+
+export function buildingClearanceMeters(
+  point: Point2,
+  rings: readonly (readonly Point2[])[],
+): number {
+  let clearance = Number.POSITIVE_INFINITY;
+  for (const ring of rings) {
+    if (pointInRing(point, ring)) return 0;
+    for (let index = 0, j = ring.length - 1; index < ring.length; j = index, index += 1) {
+      const start = ring[j];
+      const end = ring[index];
+      if (!start || !end) continue;
+      const segmentX = end.x - start.x;
+      const segmentY = end.y - start.y;
+      const lengthSquared = segmentX * segmentX + segmentY * segmentY;
+      const fraction =
+        lengthSquared === 0
+          ? 0
+          : Math.max(
+              0,
+              Math.min(
+                1,
+                ((point.x - start.x) * segmentX + (point.y - start.y) * segmentY) / lengthSquared,
+              ),
+            );
+      const nearest = { x: start.x + fraction * segmentX, y: start.y + fraction * segmentY };
+      clearance = Math.min(clearance, Math.hypot(point.x - nearest.x, point.y - nearest.y));
+    }
+  }
+  return clearance;
+}
+
+const SPAWN_SAMPLE_STEP_METERS = 4;
+
+export interface ClearRoadSpawnPoint {
+  point: Point2;
+  headingRadians: number;
+  distanceMeters: number;
+}
+
+export function nearestClearRoadSpawn(
+  center: Point2,
+  lines: readonly (readonly Point2[])[],
+  buildings: readonly (readonly Point2[])[],
+  preferredHeading = 0,
+  maximumDistanceMeters = 150,
+): ClearRoadSpawnPoint | null {
+  let nearest: ClearRoadSpawnPoint | null = null;
+  for (const line of lines) {
+    for (let index = 1; index < line.length; index += 1) {
+      const start = line[index - 1];
+      const end = line[index];
+      if (!start || !end) continue;
+      const segmentX = end.x - start.x;
+      const segmentY = end.y - start.y;
+      const segmentLength = Math.hypot(segmentX, segmentY);
+      if (segmentLength === 0) continue;
+      const forward = Math.atan2(segmentX, segmentY);
+      const reverse = forward + Math.PI;
+      const headingRadians =
+        Math.abs(angleDelta(forward, preferredHeading)) <=
+        Math.abs(angleDelta(reverse, preferredHeading))
+          ? forward
+          : reverse;
+      const steps = Math.ceil(segmentLength / SPAWN_SAMPLE_STEP_METERS);
+      for (let step = 0; step <= steps; step += 1) {
+        const fraction = Math.min(1, step / steps);
+        const point = { x: start.x + fraction * segmentX, y: start.y + fraction * segmentY };
+        const distanceMeters = Math.hypot(point.x - center.x, point.y - center.y);
+        if (distanceMeters > maximumDistanceMeters) continue;
+        if (nearest && distanceMeters >= nearest.distanceMeters) continue;
+        if (buildingClearanceMeters(point, buildings) < SPAWN_BUILDING_CLEARANCE_METERS) continue;
+        nearest = { point, headingRadians, distanceMeters };
+      }
+    }
+  }
+  return nearest;
+}
+
+function angleDelta(from: number, to: number): number {
+  let delta = (from - to) % (Math.PI * 2);
+  if (delta > Math.PI) delta -= Math.PI * 2;
+  if (delta < -Math.PI) delta += Math.PI * 2;
+  return delta;
+}
+
+const SPAWN_DRIVEN_AWAY_METERS = 15;
+const SPAWN_DRIVEN_AWAY_SPEED = 2;
+
+export interface SpawnAlignmentInput {
+  centerFeatures: readonly WorldFeature[] | null;
+  origin: LonLat;
+  pose: { position: Point2; speedMetersPerSecond: number };
+  playerMoved: boolean;
+}
+
+export function planSpawnAlignment(input: SpawnAlignmentInput): ClearRoadSpawnPoint | null {
+  if (!input.centerFeatures) return null;
+  const drivenAway =
+    Math.hypot(input.pose.position.x, input.pose.position.y) > SPAWN_DRIVEN_AWAY_METERS ||
+    input.pose.speedMetersPerSecond > SPAWN_DRIVEN_AWAY_SPEED;
+  if (input.playerMoved && drivenAway) return null;
+  const lines = worldRoadLines(input.centerFeatures, input.origin);
+  const rings = worldBuildingRings(input.centerFeatures, input.origin);
+  return nearestClearRoadSpawn({ x: 0, y: 0 }, lines, rings);
 }

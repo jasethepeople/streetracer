@@ -1,5 +1,6 @@
+// @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
-import type { ChunkGeometry } from '@openstreet-racer/world';
+
 import type { TractionState } from '@openstreet-racer/vehicle/rapier';
 import {
   CHUNK_SURFACE_MATERIALS,

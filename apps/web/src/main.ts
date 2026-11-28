@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 import {
   FALLBACK_LOCATION,
   FALLBACK_LOCATION_LABEL,
