@@ -198,6 +198,11 @@
 
 ## What's next
 
+The core loop is in: real 3D OSM streets, traffic and pedestrians, missions that pay credits, a garage with purchasable vehicles, damage and repairs, community street races publishable from your own street, folder-loaded vehicle mods, multiplayer with chat and shared ambient world, and a full wanted/police system with busted, wrecked, and heat-mission flows. On top of that, the driving-feel and visual pass (this section): raycast-vehicle tuning shared through `driving-model.ts`, an arcade handling retune, a chase camera with speed FOV/look-ahead, and a city visual upgrade (black asphalt, edge/lane markings, sidewalks, per-building colors with window textures). The next priorities, in order:
+
+0. **Drive-and-look playtesting on real streets.** The latest pass changed how the game feels and looks; verify on your machine that the vehicles feel responsive (they should brake hard, turn in quickly, and hold the road at speed) and that streets/buildings read as a city. Tuning lives in `packages/vehicle/data/vehicles.json` (handling) and `CHASE_CAMERA_TUNING` in `apps/web/src/chase-camera.ts`; street colors live in `apps/web/src/world-renderer.ts` (`COLORS`).
+1. **Real-device verification.** Confirm 60 FPS and hitch-free chunk streaming on a physical mid-range phone; the available browser only offers SwiftShader software rendering.## What's next
+
 The core loop is in: real 3D OSM streets, traffic and pedestrians, missions that pay credits, a garage with purchasable vehicles, damage and repairs, community street races publishable from your own street, folder-loaded vehicle mods, multiplayer with chat and shared ambient world, and a full wanted/police system with busted, wrecked, and heat-mission flows. The next priorities, in order:
 
 1. **Real-device verification.** Confirm 60 FPS and hitch-free chunk streaming on a physical mid-range phone; the available browser only offers SwiftShader software rendering.
