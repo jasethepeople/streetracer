@@ -47,3 +47,4 @@ export interface GameState {
 }
 export * from './protocol';
 export * from './progression';
+export * from './ledger';

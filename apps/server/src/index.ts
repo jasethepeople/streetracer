@@ -26,9 +26,14 @@ import {
   ROUTES_PER_WINDOW,
   ROOM_TILE_ZOOM,
   SERVER_BROADCAST_INTERVAL_MS,
+  type ActiveMission,
+  type Camp1Event,
   type ClientMessage,
+  type LonLat,
+  type MissionKind,
   type MissionOffer,
   type NetworkCarState,
+  type PlayerProfile,
   type PublicPlayerState,
   type ServerMessage,
   type WorldSnapshot,
@@ -44,6 +49,52 @@ import { PlayerStore } from './player-store';
 import { createCommunityRaceOffer } from './mission-generator';
 import { CommunityRaceStore } from './community-race-store';
 import { loadMissionMods, loadVehicleMods } from './mod-loader';
+import { LedgerService, type LedgerVerification } from './ledger-service';
+import {
+  addWantedHeat,
+  applyCooldown,
+  COOLDOWN_DECAY_PER_SECOND,
+  applyImpact,
+  applyRedLight,
+  applySpeeding,
+  BUSTED_CONTACT_RADIUS_METERS,
+  BUSTED_CONTACT_SPEED_MPS,
+  createPoliceUnit,
+  DEFAULT_SPEED_LIMIT_MPS,
+  advancePoliceUnit,
+  policeCountForLevel,
+  policeCruiseSpeed,
+  isVisibleByPolice,
+  nearestUnitDistance,
+  offsetLonLat,
+  POLICE_DAMAGE_PER_RAM,
+  AMBIENT_IMPACT_RADIUS_METERS,
+  POLICE_IMPACT_RADIUS_METERS,
+  ROADBLOCK_AHEAD_METERS,
+  ROADBLOCK_MIN_LEVEL,
+  POLICE_SPAWN_MIN_METERS,
+  POLICE_SPAWN_MAX_METERS,
+  RED_LIGHT_MIN_SPEED_MPS,
+  RED_LIGHT_RADIUS_METERS,
+  WANTED_SIGHT_RADIUS_METERS,
+  bustedContactUpdate,
+  bustedFineCents,
+  damagePoliceUnit,
+  policeUnitSnapshot,
+  policeUnitsNear,
+  repairPoliceUnitStatus,
+  roadblockUnitsFromRoute,
+  wreckRepairBillCents,
+  type PursuitPoliceUnit,
+} from './wanted-system';
+import {
+  cooldownMultiplierFor,
+  evaluateHeatMission,
+  heatMissionStartLevel,
+  HOT_DELIVERY_COMPLETION_HEAT,
+  isHeatMission,
+  layLowRewardCents,
+} from './wanted-missions';
 
 const MAX_INVALID_MESSAGES = 3;
 const MAX_SERVER_BUFFERED_BYTES = 256 * 1024;
@@ -78,6 +129,77 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.webp': 'image/webp',
 };
 
+/** Recent events shown on the /ledger observatory page. */
+const LEDGER_PAGE_EVENT_LIMIT = 25;
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/** Server-rendered observatory: recent ledger events plus a verify badge. */
+function renderLedgerPage(
+  verification: LedgerVerification,
+  events: readonly Camp1Event[],
+): string {
+  const badgeClass = verification.valid ? 'ok' : 'fail';
+  const badgeText = verification.valid ? 'VERIFY: PASS' : 'VERIFY: FAIL';
+  const failure = verification.firstFailure
+    ? `<p class="fail">First failure: seq ${verification.firstFailure.seq} &mdash; ${escapeHtml(
+        verification.firstFailure.reason,
+      )}</p>`
+    : '<p>All recorded events verify against the Camp 1 hash chain.</p>';
+  const rows = [...events]
+    .reverse()
+    .map(
+      (event) =>
+        `<tr><td>${event.seq}</td><td>${escapeHtml(event.type)}</td><td>${escapeHtml(
+          event.actor,
+        )}</td><td>${new Date(event.ts).toISOString()}</td><td class="hash">${escapeHtml(
+          event.hash.slice(0, 12),
+        )}&hellip;</td></tr>`,
+    )
+    .join('\n');
+  const head = verification.headHash ? escapeHtml(verification.headHash.slice(0, 16)) : 'n/a';
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>OpenStreetRacer &mdash; Ledger Observatory</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem; background: #101418; color: #e8eef2; }
+  h1 { font-size: 1.4rem; } p { color: #9fb0bd; }
+  .badge { display: inline-block; padding: 0.25rem 0.75rem; border-radius: 999px; font-weight: 700; }
+  .badge.ok { background: #1d7a3a; color: #eafff0; }
+  .badge.fail { background: #a12828; color: #fff0f0; }
+  table { border-collapse: collapse; width: 100%; max-width: 60rem; margin-top: 1rem; }
+  th, td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid #263038; font-size: 0.9rem; }
+  th { color: #9fb0bd; }
+  td.hash, .head { font-family: ui-monospace, monospace; }
+  .fail { color: #ff9d9d; }
+</style>
+</head>
+<body>
+<h1>OpenStreetRacer &mdash; Ledger Observatory</h1>
+<p>${badgeClass === 'ok' ? `<span class="badge ok">${badgeText}</span>` : `<span class="badge fail">${badgeText}</span>`}
+ &nbsp; ${verification.events} events &nbsp; head <span class="head">${head}&hellip;</span></p>
+${failure}
+<table>
+<thead><tr><th>seq</th><th>type</th><th>actor</th><th>time (UTC)</th><th>hash</th></tr></thead>
+<tbody>
+${rows || '<tr><td colspan="5">No events recorded yet.</td></tr>'}
+</tbody>
+</table>
+<p>Raw result: <a href="/ledger/verify">/ledger/verify</a></p>
+</body>
+</html>`;
+}
+
 export interface GameServerOptions {
   readonly host?: string;
   readonly port?: number;
@@ -87,6 +209,7 @@ export interface GameServerOptions {
   readonly ambientWorld?: AmbientWorldService | null;
   readonly playerStore?: PlayerStore;
   readonly communityRaceStore?: CommunityRaceStore;
+  readonly ledgerService?: LedgerService;
 }
 
 interface Session {
@@ -109,9 +232,74 @@ interface Session {
   missionTimes: number[];
   raceTimes: number[];
   damageTimes: number[];
+  impactTimes: number[];
+  redLightTimes: Map<string, number>;
   messageTimes: number[];
   actionQueue: Promise<void>;
   lastWorldAt: number;
+  spawnPosition: LonLat;
+  pursuit: SessionPursuit;
+}
+
+interface SessionPursuit {
+  lastEvalAtMs: number;
+  lastTickAtMs: number;
+  lastCollisionAtMs: number;
+  level: number;
+  heat: number;
+  contactSeconds: number;
+  lastPersistAtMs: number;
+  lastSentAtMs: number;
+  lastSentSignature: string;
+  units: PursuitPoliceUnit[];
+  rerouteAtMs: number;
+  roadblockAtMs: number;
+  activeMission: ActiveMission | null;
+  activeMissionKind: MissionKind | null;
+  hideoutPosition: LonLat | null;
+}
+
+const PURSUIT_EVAL_MIN_MS = 250;
+const PURSUIT_SEND_INTERVAL_MS = 450;
+const IMPACT_REPORT_WINDOW_MS = 1_200;
+const WANTED_PERSIST_INTERVAL_MS = 10_000;
+const POLICE_REROUTE_MS = 3_500;
+const RED_LIGHT_REPEAT_MS = 30_000;
+const POLICE_DISABLED_LINGER_MS = 6_000;
+const ROADBLOCK_INTERVAL_MS = 12_000;
+const POLICE_MAX_REROUTES_PER_TICK = 2;
+const ZERO_PROFILE: PlayerProfile = {
+  anonymousPlayerId: '',
+  balanceCents: 0,
+  ownedVehicleIds: [],
+  selectedVehicleId: 'sedan',
+  damage: 0,
+  totalMissions: 0,
+  activeMission: null,
+  wantedLevel: 0,
+  wantedHeat: 0,
+};
+
+function createSessionPursuit(profile: PlayerProfile): SessionPursuit {
+  const mission = profile.activeMission;
+  return {
+    lastEvalAtMs: 0,
+    lastTickAtMs: 0,
+    lastCollisionAtMs: 0,
+    level: profile.wantedLevel,
+    heat: profile.wantedHeat,
+    contactSeconds: 0,
+    lastPersistAtMs: 0,
+    lastSentAtMs: 0,
+    lastSentSignature: '',
+    units: [],
+    rerouteAtMs: 0,
+    roadblockAtMs: 0,
+    activeMission: mission,
+    activeMissionKind: mission ? mission.offer.kind : null,
+    hideoutPosition:
+      mission && mission.offer.kind === 'lay-low' ? { ...mission.offer.pickup.location } : null,
+  };
 }
 
 export function createGameServer(options: GameServerOptions = {}) {
@@ -127,10 +315,16 @@ export function createGameServer(options: GameServerOptions = {}) {
   const interest = new InterestManager(INTEREST_RADIUS_CELLS, MAX_PLAYERS_PER_CELL);
   const playerStore = options.playerStore ?? new PlayerStore();
   const communityRaceStore = options.communityRaceStore ?? new CommunityRaceStore();
+  const ledgerService = options.ledgerService ?? new LedgerService(undefined, playerStore);
+  /** Ledger events are additive: append in the background, never block play. */
+  function recordLedgerEvent(type: string, payload: unknown, actor: string): void {
+    void ledgerService.append(type, payload, actor).catch(() => undefined);
+  }
   const sessions = new Map<string, Session>();
   const socketSessions = new Map<WebSocket, Session>();
   const playerActionQueues = new Map<string, Promise<void>>();
   const dirtyStates = new Set<string>();
+  const policeReroutesInFlight = new Set<string>();
   const httpServer = createServer((request, response) => {
     void handleHttp(request, response, webRoot, sessions.size, interest.getCellCount());
   });
@@ -182,9 +376,13 @@ export function createGameServer(options: GameServerOptions = {}) {
       missionTimes: [],
       raceTimes: [],
       damageTimes: [],
+      impactTimes: [],
+      redLightTimes: new Map(),
       messageTimes: [],
       actionQueue: Promise.resolve(),
       lastWorldAt: 0,
+      spawnPosition: FALLBACK_LOCATION,
+      pursuit: createSessionPursuit(ZERO_PROFILE),
     };
     socketSessions.set(socket, session);
     socket.on('message', (data, isBinary) => handleMessage(session, data, isBinary));
@@ -282,6 +480,12 @@ export function createGameServer(options: GameServerOptions = {}) {
       case 'damage-report':
         queueSessionAction(session, () => handleDamageReport(session, message, timestamp));
         break;
+      case 'impact-report':
+        queueSessionAction(session, () => handleImpactReport(session, message, timestamp));
+        break;
+      case 'wanted-heat':
+        handleWantedHeat(session, message, timestamp);
+        break;
     }
   }
 
@@ -305,6 +509,8 @@ export function createGameServer(options: GameServerOptions = {}) {
     session.selectedVehicleId = profile.selectedVehicleId;
     session.car = { ...message.car, vehicleId: session.selectedVehicleId };
     session.lastStateAt = timestamp;
+    session.spawnPosition = { ...message.car.position };
+    session.pursuit = createSessionPursuit(profile);
     sessions.set(session.id, session);
     const delta = interest.update(session.id, session.car.position);
     if (delta.fullCells.some((cell) => cell.key === delta.centerCell.key)) {
@@ -330,7 +536,19 @@ export function createGameServer(options: GameServerOptions = {}) {
       const peer = sessions.get(peerId);
       if (peer) sendRoster(peer);
     }
+    sendPursuit(session, timestamp, true);
     void ambientWorld?.prepare(session.car.position).catch(() => undefined);
+    recordLedgerEvent(
+      'drive.session',
+      {
+        sessionId: session.id,
+        handle: session.handle,
+        vehicleId: session.selectedVehicleId,
+        start: session.car.position,
+        startedAtMs: timestamp,
+      },
+      LedgerService.playerActor(session.anonymousPlayerId),
+    );
   }
 
   function updateState(
@@ -354,6 +572,7 @@ export function createGameServer(options: GameServerOptions = {}) {
     session.lastSequence = message.seq;
     session.lastStateAt = timestamp;
     dirtyStates.add(session.id);
+    evaluateWanted(session, timestamp);
   }
 
   function relocate(
@@ -491,6 +710,7 @@ export function createGameServer(options: GameServerOptions = {}) {
       const snapshot = ambientWorld.getSnapshot(session.car.position, timestamp);
       sendWorld(session.socket, snapshot);
     }
+    void pursueTick();
   }
 
   function requestRoute(
@@ -700,6 +920,7 @@ export function createGameServer(options: GameServerOptions = {}) {
         return;
       }
       profile = acceptance.profile;
+      syncPursuitMission(session, profile);
       sendProgress(session, profile);
       sendMissions(session, profile);
       return;
@@ -729,6 +950,7 @@ export function createGameServer(options: GameServerOptions = {}) {
         (current) => ({ ...current, activeMission: null }),
         session.handle,
       );
+      syncPursuitMission(session, profile);
       sendProgress(session, profile);
       sendMissions(session, profile);
       return;
@@ -747,16 +969,42 @@ export function createGameServer(options: GameServerOptions = {}) {
         );
         return;
       }
+      const kind = active.offer.kind;
+      const forcedLevel = isHeatMission(kind) ? heatMissionStartLevel(kind) : null;
+      const missionLevel = forcedLevel ?? (kind === 'lay-low' ? profile.wantedLevel : undefined);
       profile = await playerStore.updateProfile(
         session.anonymousPlayerId,
         (current) => ({
           ...current,
+          wantedLevel:
+            forcedLevel !== null ? Math.max(current.wantedLevel, forcedLevel) : current.wantedLevel,
+          wantedHeat:
+            forcedLevel !== null && forcedLevel > current.wantedLevel ? 0 : current.wantedHeat,
           activeMission: current.activeMission
-            ? { ...current.activeMission, startedAtMs: timestamp, nextCheckpointIndex: 0 }
+            ? {
+                ...current.activeMission,
+                startedAtMs: timestamp,
+                nextCheckpointIndex: 0,
+                missionLevel,
+                offer:
+                  kind === 'lay-low'
+                    ? {
+                        ...current.activeMission.offer,
+                        rewardCents: layLowRewardCents(missionLevel ?? 0),
+                      }
+                    : current.activeMission.offer,
+              }
             : null,
         }),
         session.handle,
       );
+      if (forcedLevel !== null) {
+        const pursuit = session.pursuit;
+        pursuit.level = Math.max(pursuit.level, forcedLevel);
+        if (pursuit.level <= forcedLevel) pursuit.heat = 0;
+      }
+      syncPursuitMission(session, profile);
+      if (forcedLevel !== null) sendPursuit(session, timestamp, true);
       sendProgress(session, profile);
       return;
     }
@@ -765,6 +1013,33 @@ export function createGameServer(options: GameServerOptions = {}) {
         session.socket,
         errorMessage('MISSION_NOT_STARTED', 'Drive to the pickup marker first.'),
       );
+      return;
+    }
+    if (isHeatMission(active.offer.kind) && active.offer.kind !== 'hot-delivery') {
+      const durationSeconds = Math.max(0, (timestamp - active.startedAtMs) / 1_000);
+      if (durationSeconds < active.offer.minimumTimeSeconds) {
+        send(session.socket, errorMessage('TIME_TOO_FAST', 'That finish was too fast to record.'));
+        return;
+      }
+      if (durationSeconds > active.offer.timeLimitSeconds) {
+        profile = await playerStore.updateProfile(
+          session.anonymousPlayerId,
+          (current) => ({ ...current, activeMission: null }),
+          session.handle,
+        );
+        syncPursuitMission(session, profile);
+        sendProgress(session, profile);
+        send(
+          session.socket,
+          errorMessage('MISSION_TIMEOUT', 'Time ran out. Choose another mission.'),
+        );
+        return;
+      }
+      if (session.pursuit.level > 0 || session.pursuit.heat > 0) {
+        send(session.socket, errorMessage('MISSION_NOT_READY', 'Lose the cops first.'));
+        return;
+      }
+      await completeHeatMissionAction(session, active, durationSeconds, timestamp);
       return;
     }
     if (message.action === 'checkpoint') {
@@ -849,6 +1124,40 @@ export function createGameServer(options: GameServerOptions = {}) {
       return;
     }
     sendProgress(session, completed);
+    const missionActor = LedgerService.playerActor(session.anonymousPlayerId);
+    recordLedgerEvent(
+      'mission.completed',
+      {
+        missionId: active.offer.id,
+        kind: active.offer.kind,
+        outcome: 'completed',
+        rewardCents: active.offer.rewardCents,
+        durationSeconds: Math.round(durationSeconds * 1000) / 1000,
+      },
+      missionActor,
+    );
+    if (active.offer.kind === 'time-trial' || active.offer.kind === 'checkpoint-race') {
+      recordLedgerEvent(
+        'race.result',
+        {
+          raceId: active.offer.id,
+          kind: active.offer.kind,
+          result: 'finished',
+          timeSeconds: Math.round(durationSeconds * 1000) / 1000,
+          vehicleId: session.selectedVehicleId,
+        },
+        missionActor,
+      );
+    }
+    if (active.offer.kind === 'hot-delivery') {
+      const pursuit = session.pursuit;
+      const next = addWantedHeat(
+        { level: pursuit.level, heat: pursuit.heat },
+        HOT_DELIVERY_COMPLETION_HEAT,
+      );
+      setSessionWanted(session, next.level, next.heat);
+      sendPursuit(session, timestamp, true);
+    }
     const raceId =
       active.offer.kind === 'time-trial' || active.offer.kind === 'checkpoint-race'
         ? active.offer.id
@@ -939,6 +1248,20 @@ export function createGameServer(options: GameServerOptions = {}) {
     session.selectedVehicleId = profile.selectedVehicleId;
     session.car = { ...session.car, vehicleId: profile.selectedVehicleId };
     sendProgress(session, profile);
+    recordLedgerEvent(
+      'garage.changed',
+      {
+        vehicleId: profile.selectedVehicleId,
+        action: message.action,
+        garage: {
+          ownedVehicleIds: [...profile.ownedVehicleIds],
+          selectedVehicleId: profile.selectedVehicleId,
+          balanceCents: profile.balanceCents,
+          damage: profile.damage,
+        },
+      },
+      LedgerService.playerActor(session.anonymousPlayerId),
+    );
   }
 
   async function handleDamageReport(
@@ -959,6 +1282,26 @@ export function createGameServer(options: GameServerOptions = {}) {
       session.handle,
     );
     sendProgress(session, updated);
+    if (acceptedDamage >= 100) void wreckVehicle(session, updated, timestamp);
+  }
+
+  function handleWantedHeat(
+    session: Session,
+    message: Extract<ClientMessage, { type: 'wanted-heat' }>,
+    timestamp: number,
+  ): void {
+    const pursuit = session.pursuit;
+    if (!Number.isFinite(message.heat)) return;
+    const reported = Math.max(0, Math.min(1.5, message.heat));
+    const elapsedSeconds =
+      pursuit.lastCollisionAtMs === 0
+        ? 0
+        : Math.max(0, Math.min(30, (timestamp - pursuit.lastCollisionAtMs) / 1000));
+    pursuit.lastCollisionAtMs = timestamp;
+    const gained = Math.max(0, reported - elapsedSeconds * COOLDOWN_DECAY_PER_SECOND);
+    if (gained <= 0) return;
+    const next = addWantedHeat({ level: pursuit.level, heat: pursuit.heat }, gained);
+    setSessionWanted(session, next.level, next.heat);
   }
 
   async function handleLeaderboardRequest(
@@ -995,6 +1338,431 @@ export function createGameServer(options: GameServerOptions = {}) {
       type: 'route-result',
       result: { requestId, ok: false, message },
     });
+  }
+
+  function syncPursuitMission(session: Session, profile: PlayerProfile): void {
+    const mission = profile.activeMission;
+    session.pursuit.activeMission = mission;
+    session.pursuit.activeMissionKind = mission ? mission.offer.kind : null;
+    session.pursuit.hideoutPosition =
+      mission && mission.offer.kind === 'lay-low' ? { ...mission.offer.pickup.location } : null;
+  }
+
+  function setSessionWanted(session: Session, level: number, heat: number): void {
+    const pursuit = session.pursuit;
+    if (pursuit.level === level && pursuit.heat === heat) return;
+    const rose = level > pursuit.level;
+    pursuit.level = level;
+    pursuit.heat = heat;
+    if (rose) pursuit.contactSeconds = 0;
+    void persistWanted(session, rose);
+  }
+
+  function persistWanted(session: Session, force: boolean): Promise<PlayerProfile | null> {
+    const pursuit = session.pursuit;
+    const timestamp = now();
+    if (
+      !force &&
+      pursuit.lastPersistAtMs !== 0 &&
+      timestamp - pursuit.lastPersistAtMs < WANTED_PERSIST_INTERVAL_MS
+    ) {
+      return Promise.resolve(null);
+    }
+    pursuit.lastPersistAtMs = timestamp;
+    return playerStore
+      .updateProfile(
+        session.anonymousPlayerId,
+        (current) => ({ ...current, wantedLevel: pursuit.level, wantedHeat: pursuit.heat }),
+        session.handle,
+      )
+      .catch(() => null);
+  }
+
+  function evaluateWanted(session: Session, timestamp: number): void {
+    const pursuit = session.pursuit;
+    if (timestamp < pursuit.lastEvalAtMs + PURSUIT_EVAL_MIN_MS) return;
+    const elapsedSeconds = Math.max(0, Math.min(6, (timestamp - pursuit.lastEvalAtMs) / 1000));
+    pursuit.lastEvalAtMs = timestamp;
+    const car = session.car;
+    const roadInfo = ambientWorld?.roadInfoAt ? ambientWorld.roadInfoAt(car.position) : null;
+    const limitMetersPerSecond = roadInfo?.limitMetersPerSecond ?? DEFAULT_SPEED_LIMIT_MPS;
+    const spedUp = applySpeeding(
+      { level: pursuit.level, heat: pursuit.heat },
+      car.speedMetersPerSecond,
+      limitMetersPerSecond,
+      elapsedSeconds,
+    );
+    if (spedUp.level !== pursuit.level || spedUp.heat !== pursuit.heat) {
+      setSessionWanted(session, spedUp.level, spedUp.heat);
+    }
+    if (!ambientWorld || car.speedMetersPerSecond < RED_LIGHT_MIN_SPEED_MPS) return;
+    const snapshot = ambientWorld.getSnapshot(car.position, timestamp);
+    for (const control of snapshot.controls) {
+      if (control.kind !== 'traffic-signal' || control.state !== 'red') continue;
+      if (haversineMeters(car.position, control.position) > RED_LIGHT_RADIUS_METERS) continue;
+      const lastAt = session.redLightTimes.get(control.id) ?? Number.NEGATIVE_INFINITY;
+      if (timestamp - lastAt < RED_LIGHT_REPEAT_MS) continue;
+      session.redLightTimes.set(control.id, timestamp);
+      if (session.redLightTimes.size > 64) session.redLightTimes.clear();
+      const next = applyRedLight({ level: pursuit.level, heat: pursuit.heat });
+      setSessionWanted(session, next.level, next.heat);
+      break;
+    }
+  }
+
+  function sendPursuit(session: Session, timestamp: number, force: boolean): void {
+    const pursuit = session.pursuit;
+    if (!force && timestamp - pursuit.lastSentAtMs < PURSUIT_SEND_INTERVAL_MS) return;
+    if (
+      !force &&
+      pursuit.level === 0 &&
+      pursuit.units.length === 0 &&
+      timestamp - pursuit.lastSentAtMs < PURSUIT_SEND_INTERVAL_MS * 4
+    ) {
+      return;
+    }
+    pursuit.lastSentAtMs = timestamp;
+    send(session.socket, {
+      version: PROTOCOL_VERSION,
+      type: 'pursuit',
+      level: pursuit.level,
+      heat: Math.round(pursuit.heat * 100) / 100,
+      cooldownActive: pursuit.level > 0 && !isVisibleByPolice(session.car.position, pursuit.units),
+      police: pursuit.units.map(policeUnitSnapshot),
+      sightRadiusMeters: WANTED_SIGHT_RADIUS_METERS,
+      serverTimeMs: timestamp,
+    });
+  }
+
+  function pursueTick(): void {
+    const timestamp = now();
+    for (const session of sessions.values()) {
+      updatePursuitForSession(session, timestamp);
+    }
+  }
+
+  function updatePursuitForSession(session: Session, timestamp: number): void {
+    const pursuit = session.pursuit;
+    const elapsedSeconds =
+      pursuit.lastTickAtMs === 0
+        ? 0.5
+        : Math.max(0, Math.min(3, (timestamp - pursuit.lastTickAtMs) / 1000));
+    pursuit.lastTickAtMs = timestamp;
+    if (pursuit.level === 0) {
+      pursuit.contactSeconds = 0;
+      if (pursuit.units.length > 0) {
+        pursuit.units = [];
+        sendPursuit(session, timestamp, true);
+      }
+      void updateHeatMission(session, timestamp);
+      return;
+    }
+    const visible = isVisibleByPolice(session.car.position, pursuit.units);
+    const multiplier = visible ? 0 : cooldownMultiplierFor(pursuit.activeMissionKind);
+    if (multiplier > 0) {
+      const next = applyCooldown(
+        { level: pursuit.level, heat: pursuit.heat },
+        elapsedSeconds,
+        multiplier,
+      );
+      if (next.level !== pursuit.level || next.heat !== pursuit.heat) {
+        setSessionWanted(session, next.level, next.heat);
+      }
+    }
+    void updateHeatMission(session, timestamp);
+    syncPoliceFleet(session, timestamp, elapsedSeconds);
+    updateBusted(session, timestamp, elapsedSeconds);
+    sendPursuit(session, timestamp, false);
+  }
+
+  function syncPoliceFleet(session: Session, timestamp: number, elapsedSeconds: number): void {
+    const pursuit = session.pursuit;
+    pursuit.units = pursuit.units.filter(
+      (unit) =>
+        unit.mode !== 'disabled' || timestamp - unit.disabledAtMs < POLICE_DISABLED_LINGER_MS,
+    );
+    const target = policeCountForLevel(pursuit.level);
+    pursuit.units = [
+      ...repairPoliceUnitStatus(pursuit.units, target, () => spawnPoliceUnit(session, timestamp)),
+    ];
+    if (pursuit.level >= ROADBLOCK_MIN_LEVEL && timestamp >= pursuit.roadblockAtMs) {
+      pursuit.roadblockAtMs = timestamp + ROADBLOCK_INTERVAL_MS;
+      void placeRoadblock(session, timestamp);
+    }
+    let reroutes = 0;
+    for (const unit of pursuit.units) {
+      if (unit.mode === 'disabled') continue;
+      const result = advancePoliceUnit(unit, {
+        target: session.car.position,
+        cruiseSpeedMetersPerSecond: policeCruiseSpeed(pursuit.level),
+        elapsedSeconds,
+        nowMs: timestamp,
+      });
+      if (result === 'needs-route' && reroutes < POLICE_MAX_REROUTES_PER_TICK) {
+        reroutes += 1;
+        void routePoliceUnit(session, unit, timestamp);
+      }
+    }
+  }
+
+  function spawnPoliceUnit(session: Session, timestamp: number): PursuitPoliceUnit {
+    const angle = Math.random() * Math.PI * 2;
+    const distance =
+      POLICE_SPAWN_MIN_METERS + Math.random() * (POLICE_SPAWN_MAX_METERS - POLICE_SPAWN_MIN_METERS);
+    const position = offsetLonLat(session.car.position, angle, distance);
+    const unit = createPoliceUnit(`police-${randomUUID().slice(0, 8)}`, position, timestamp);
+    void routePoliceUnit(session, unit, timestamp);
+    return unit;
+  }
+
+  async function routePoliceUnit(
+    session: Session,
+    unit: PursuitPoliceUnit,
+    timestamp: number,
+  ): Promise<void> {
+    if (!ambientWorld) return;
+    if (policeReroutesInFlight.has(unit.id)) return;
+    policeReroutesInFlight.add(unit.id);
+    try {
+      const plan = await ambientWorld.findRoute(unit.position, session.car.position);
+      if (!sessions.has(session.id)) return;
+      if (plan.points.length >= 2) {
+        unit.route = [...plan.points];
+        unit.routeIndex = 0;
+        unit.reRouteAtMs = timestamp + POLICE_REROUTE_MS;
+      }
+    } catch {
+      // keep the previous route; the unit retries on the next tick
+    } finally {
+      policeReroutesInFlight.delete(unit.id);
+    }
+  }
+
+  async function placeRoadblock(session: Session, timestamp: number): Promise<void> {
+    if (!ambientWorld) return;
+    try {
+      const ahead = offsetLonLat(
+        session.car.position,
+        session.car.headingRadians,
+        ROADBLOCK_AHEAD_METERS,
+      );
+      const plan = await ambientWorld.findRoute(session.car.position, ahead);
+      if (!sessions.has(session.id) || plan.points.length < 2) return;
+      const pursuit = session.pursuit;
+      for (const unit of pursuit.units) {
+        if (unit.mode === 'roadblock') unit.mode = 'chase';
+      }
+      const units = roadblockUnitsFromRoute(plan.points, timestamp, pursuit.units.length);
+      pursuit.units.push(...units);
+      sendPursuit(session, timestamp, true);
+    } catch {
+      // roadblocks are best-effort
+    }
+  }
+
+  function updateBusted(session: Session, timestamp: number, elapsedSeconds: number): void {
+    const pursuit = session.pursuit;
+    if (pursuit.level === 0) return;
+    const inContact =
+      session.car.speedMetersPerSecond <= BUSTED_CONTACT_SPEED_MPS &&
+      nearestUnitDistance(session.car.position, pursuit.units) <= BUSTED_CONTACT_RADIUS_METERS;
+    const result = bustedContactUpdate(pursuit.contactSeconds, inContact, elapsedSeconds);
+    pursuit.contactSeconds = result.contactSeconds;
+    if (result.busted) void bustPlayer(session, timestamp);
+  }
+
+  async function bustPlayer(session: Session, timestamp: number): Promise<void> {
+    const pursuit = session.pursuit;
+    pursuit.contactSeconds = 0;
+    let fineCents = 0;
+    const profile = await playerStore.updateProfile(
+      session.anonymousPlayerId,
+      (current) => {
+        fineCents = bustedFineCents(current.balanceCents);
+        return {
+          ...current,
+          balanceCents: current.balanceCents - fineCents,
+          damage: 0,
+          wantedLevel: 0,
+          wantedHeat: 0,
+          activeMission: null,
+        };
+      },
+      session.handle,
+    );
+    pursuit.level = 0;
+    pursuit.heat = 0;
+    pursuit.units = [];
+    pursuit.activeMission = null;
+    pursuit.activeMissionKind = null;
+    pursuit.hideoutPosition = null;
+    send(session.socket, {
+      version: PROTOCOL_VERSION,
+      type: 'busted',
+      fineCents,
+      respawnAt: session.spawnPosition,
+      serverTimeMs: timestamp,
+    });
+    sendProgress(session, profile);
+    sendMissions(session, profile);
+    sendPursuit(session, timestamp, true);
+  }
+
+  async function wreckVehicle(
+    session: Session,
+    _profile: PlayerProfile,
+    timestamp: number,
+  ): Promise<void> {
+    const repairBillCents = wreckRepairBillCents(100);
+    const wrecked = await playerStore.updateProfile(
+      session.anonymousPlayerId,
+      (current) => ({
+        ...current,
+        balanceCents: Math.max(0, current.balanceCents - repairBillCents),
+        damage: 0,
+      }),
+      session.handle,
+    );
+    send(session.socket, {
+      version: PROTOCOL_VERSION,
+      type: 'wrecked',
+      repairBillCents,
+      respawnAt: session.spawnPosition,
+      serverTimeMs: timestamp,
+    });
+    sendProgress(session, wrecked);
+  }
+
+  async function handleImpactReport(
+    session: Session,
+    message: Extract<ClientMessage, { type: 'impact-report' }>,
+    timestamp: number,
+  ): Promise<void> {
+    if (!takeWindow(session.impactTimes, timestamp, IMPACT_REPORT_WINDOW_MS, 1)) return;
+    const car = session.car;
+    let plausible = false;
+    if (message.targetKind === 'police') {
+      const near = policeUnitsNear(
+        session.pursuit.units,
+        car.position,
+        POLICE_IMPACT_RADIUS_METERS,
+      );
+      let nearestUnit: PursuitPoliceUnit | null = null;
+      let nearestDistance = Number.POSITIVE_INFINITY;
+      for (const unit of near) {
+        const distance = haversineMeters(car.position, unit.position);
+        if (distance < nearestDistance) {
+          nearestDistance = distance;
+          nearestUnit = unit;
+        }
+      }
+      if (nearestUnit) {
+        damagePoliceUnit(nearestUnit, POLICE_DAMAGE_PER_RAM);
+        plausible = true;
+      }
+    } else if (message.targetKind === 'vehicle' || message.targetKind === 'pedestrian') {
+      plausible = ambientWorld
+        ? ambientWorld
+            .getSnapshot(car.position, timestamp)
+            .actors.some(
+              (actor) =>
+                actor.kind === message.targetKind &&
+                haversineMeters(car.position, actor.position) <= AMBIENT_IMPACT_RADIUS_METERS,
+            )
+        : true;
+    } else {
+      plausible = true;
+    }
+    if (!plausible) return;
+    const next = applyImpact(
+      { level: session.pursuit.level, heat: session.pursuit.heat },
+      message.targetKind,
+      message.hardness,
+    );
+    setSessionWanted(session, next.level, next.heat);
+    sendPursuit(session, timestamp, true);
+  }
+
+  async function updateHeatMission(session: Session, timestamp: number): Promise<void> {
+    const pursuit = session.pursuit;
+    const kind = pursuit.activeMissionKind;
+    if (!kind || kind === 'hot-delivery') return;
+    const profile = await playerStore.getOrCreate(session.anonymousPlayerId, session.handle);
+    const mission = profile.activeMission;
+    if (!mission || mission.offer.kind !== kind) {
+      syncPursuitMission(session, profile);
+      return;
+    }
+    if (mission.startedAtMs === null) return;
+    const hideoutDistance = pursuit.hideoutPosition
+      ? haversineMeters(session.car.position, pursuit.hideoutPosition)
+      : null;
+    const state = evaluateHeatMission(mission, pursuit.level, hideoutDistance);
+    if (!state.complete && !state.failed) return;
+    const durationSeconds = Math.max(0, (timestamp - mission.startedAtMs) / 1000);
+    if (state.complete) {
+      if (durationSeconds < mission.offer.minimumTimeSeconds) return;
+      if (durationSeconds > mission.offer.timeLimitSeconds) {
+        const cleared = await playerStore.updateProfile(
+          session.anonymousPlayerId,
+          (current) => ({ ...current, activeMission: null }),
+          session.handle,
+        );
+        syncPursuitMission(session, cleared);
+        sendProgress(session, cleared);
+        sendMissions(session, cleared);
+        send(
+          session.socket,
+          errorMessage('MISSION_TIMEOUT', 'Time ran out. Choose another mission.'),
+        );
+        return;
+      }
+      await completeHeatMissionAction(session, mission, durationSeconds, timestamp);
+      return;
+    }
+    const cleared = await playerStore.updateProfile(
+      session.anonymousPlayerId,
+      (current) => ({ ...current, activeMission: null }),
+      session.handle,
+    );
+    syncPursuitMission(session, cleared);
+    sendProgress(session, cleared);
+    sendMissions(session, cleared);
+    send(session.socket, errorMessage('MISSION_FAILED', state.reason ?? 'Mission failed.'));
+  }
+
+  async function completeHeatMissionAction(
+    session: Session,
+    mission: ActiveMission,
+    durationSeconds: number,
+    timestamp: number,
+  ): Promise<void> {
+    const completed = await playerStore.recordMissionCompletion(
+      session.anonymousPlayerId,
+      session.handle,
+      mission.offer,
+      durationSeconds,
+      timestamp,
+    );
+    const pursuit = session.pursuit;
+    pursuit.activeMission = null;
+    pursuit.activeMissionKind = null;
+    pursuit.hideoutPosition = null;
+    if (!completed) return;
+    sendProgress(session, completed);
+    sendMissions(session, completed);
+    recordLedgerEvent(
+      'mission.completed',
+      {
+        missionId: mission.offer.id,
+        kind: mission.offer.kind,
+        outcome: 'completed',
+        rewardCents: mission.offer.rewardCents,
+        durationSeconds: Math.round(durationSeconds * 1000) / 1000,
+      },
+      LedgerService.playerActor(session.anonymousPlayerId),
+    );
+    sendPursuit(session, timestamp, true);
   }
 
   function heartbeat(): void {
@@ -1050,6 +1818,31 @@ export function createGameServer(options: GameServerOptions = {}) {
       response.end();
       return;
     }
+    if (
+      url.pathname === '/ledger/verify' &&
+      (request.method === 'GET' || request.method === 'HEAD')
+    ) {
+      const verification = await ledgerService.verify();
+      response.writeHead(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+      });
+      response.end(request.method === 'HEAD' ? undefined : JSON.stringify(verification));
+      return;
+    }
+    if (url.pathname === '/ledger' && (request.method === 'GET' || request.method === 'HEAD')) {
+      const [verification, recent] = await Promise.all([
+        ledgerService.verify(),
+        ledgerService.recentEvents(LEDGER_PAGE_EVENT_LIMIT),
+      ]);
+      const html = renderLedgerPage(verification, recent);
+      response.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+      });
+      response.end(request.method === 'HEAD' ? undefined : html);
+      return;
+    }
     const pathname = decodePath(url.pathname);
     if (pathname === null) {
       response.writeHead(400);
@@ -1095,13 +1888,38 @@ export function createGameServer(options: GameServerOptions = {}) {
   }
 
   async function listen(): Promise<{ host: string; port: number }> {
-    await loadVehicleMods(resolve(webRoot, 'mods'));
-    await loadVehicleMods(resolve(SERVER_DIRECTORY, '../../web/public/mods'));
+    const vehicleMods = [
+      ...(await loadVehicleMods(resolve(webRoot, 'mods'))),
+      ...(await loadVehicleMods(resolve(SERVER_DIRECTORY, '../../web/public/mods'))),
+    ];
     const missionMods = [
       ...(await loadMissionMods(resolve(webRoot, 'mods'))),
       ...(await loadMissionMods(resolve(SERVER_DIRECTORY, '../../web/public/mods'))),
     ];
     ambientWorld?.setMissionMods?.([...new Map(missionMods.map((mod) => [mod.id, mod])).values()]);
+    for (const mod of vehicleMods) {
+      recordLedgerEvent(
+        'mod.installed',
+        {
+          modId: mod.id,
+          name: mod.name,
+          version: mod.version,
+          source: 'mods directory (server startup load)',
+        },
+        'server',
+      );
+    }
+    for (const mod of missionMods) {
+      recordLedgerEvent(
+        'mod.installed',
+        {
+          modId: mod.id,
+          name: mod.name,
+          source: 'mods directory (server startup load)',
+        },
+        'server',
+      );
+    }
     await new Promise<void>((resolveListen, rejectListen) => {
       httpServer.once('error', rejectListen);
       httpServer.listen(port, host, () => {

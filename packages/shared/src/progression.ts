@@ -1,6 +1,9 @@
 import type { LonLat } from './index';
 
-export type MissionKind = 'delivery' | 'taxi' | 'time-trial' | 'checkpoint-race';
+export type MissionKind =
+  'delivery' | 'taxi' | 'time-trial' | 'checkpoint-race' | 'getaway' | 'hot-delivery' | 'lay-low';
+
+export const WANTED_MAX_LEVEL = 5 as const;
 
 export interface MissionPlace {
   readonly id: string;
@@ -31,6 +34,8 @@ export interface ActiveMission {
   readonly acceptedAtMs: number;
   readonly startedAtMs: number | null;
   readonly nextCheckpointIndex: number;
+  /** Wanted level the mission itself set when it started (getaway / hot-delivery). */
+  readonly missionLevel?: number;
 }
 
 export interface PlayerProfile {
@@ -41,6 +46,10 @@ export interface PlayerProfile {
   readonly damage: number;
   readonly totalMissions: number;
   readonly activeMission: ActiveMission | null;
+  /** Whole wanted stars, 0..WANTED_MAX_LEVEL. */
+  readonly wantedLevel: number;
+  /** Fractional heat toward the next star, 0..<1. */
+  readonly wantedHeat: number;
 }
 
 export interface LeaderboardEntry {

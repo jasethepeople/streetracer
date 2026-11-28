@@ -30,6 +30,14 @@ const MIN_ROUTE_DISTANCE_METERS = 300;
 const MAX_PLACE_DISTANCE_METERS = 7_000;
 const ROAD_SNAP_DISTANCE_METERS = 450;
 const MISSION_KINDS: readonly MissionKind[] = ['delivery', 'taxi', 'time-trial', 'checkpoint-race'];
+const HEAT_MISSION_KINDS: readonly MissionKind[] = ['getaway', 'hot-delivery', 'lay-low'];
+const GETAWAY_REWARD_CENTS = 1_800;
+const GETAWAY_MINIMUM_TIME_SECONDS = 45;
+const GETAWAY_TIME_LIMIT_SECONDS = 420;
+const LAY_LOW_REWARD_CENTS = 900;
+const LAY_LOW_MINIMUM_TIME_SECONDS = 60;
+const LAY_LOW_TIME_LIMIT_SECONDS = 480;
+const HOT_DELIVERY_REWARD_MULTIPLIER = 2;
 
 export interface CommunityRoutePlan {
   readonly points: readonly LonLat[];
@@ -134,6 +142,12 @@ export function generateMissionOffers(
   }
 
   if (offers.length < MAX_OFFER_COUNT && candidates.length >= 2) {
+    for (const kind of HEAT_MISSION_KINDS) {
+      if (offers.length >= MAX_OFFER_COUNT - 1) break;
+      const offer = createHeatOffer(graph, kind, candidates, areaKey, seed);
+      if (offer) offers.push(offer);
+    }
+
     for (let index = 0; index < candidates.length && offers.length < MAX_OFFER_COUNT; index += 1) {
       const first = candidates[index]!;
       const second = candidates[(index + 1) % candidates.length]!;
@@ -167,6 +181,58 @@ export function generateMissionOffers(
   }
 
   return offers;
+}
+
+function createHeatOffer(
+  graph: RoadGraph,
+  kind: MissionKind,
+  candidates: readonly MissionPlace[],
+  areaKey: string,
+  seed: string,
+): MissionOffer | null {
+  const first = candidates[0];
+  const second = candidates[1];
+  if (!first || !second) return null;
+  if (kind === 'getaway') {
+    const base = createOffer(graph, first, second, kind, areaKey, seed);
+    if (!base) return null;
+    return {
+      ...base,
+      title: `Getaway · lose the heat near ${first.name}`,
+      minimumTimeSeconds: GETAWAY_MINIMUM_TIME_SECONDS,
+      timeLimitSeconds: GETAWAY_TIME_LIMIT_SECONDS,
+      rewardCents: GETAWAY_REWARD_CENTS,
+    };
+  }
+  if (kind === 'hot-delivery') {
+    const base = createOffer(graph, first, second, kind, areaKey, seed);
+    if (!base) return null;
+    return {
+      ...base,
+      title: `Hot delivery · ${first.name} → ${second.name}`,
+      rewardCents: Math.min(10_000, base.rewardCents * HOT_DELIVERY_REWARD_MULTIPLIER),
+    };
+  }
+  const hideouts = candidates.filter(
+    (place) => place.category === 'parking' || place.category === 'fuel',
+  );
+  const hideout = hideouts[0] ?? first;
+  const anchor = candidates.find((place) => place.id !== hideout.id);
+  if (!anchor) return null;
+  const base = createOffer(graph, hideout, anchor, kind, areaKey, seed);
+  if (!base) return null;
+  return {
+    ...base,
+    pickup: hideout,
+    destination: hideout,
+    route: [hideout.location],
+    checkpoints: [],
+    distanceMeters: 0,
+    title: `Lay low · hideout at ${hideout.name}`,
+    minimumTimeSeconds: LAY_LOW_MINIMUM_TIME_SECONDS,
+    timeLimitSeconds: LAY_LOW_TIME_LIMIT_SECONDS,
+    rewardCents: LAY_LOW_REWARD_CENTS,
+  };
 }
 
 interface OfferOverrides {
@@ -439,6 +505,9 @@ function missionTitle(kind: MissionKind, pickup: MissionPlace, destination: Miss
     taxi: 'Taxi fare',
     'time-trial': 'Time trial',
     'checkpoint-race': 'Checkpoint race',
+    getaway: 'Getaway',
+    'hot-delivery': 'Hot delivery',
+    'lay-low': 'Lay low',
   }[kind];
   return `${prefix} · ${pickup.name} → ${destination.name}`;
 }

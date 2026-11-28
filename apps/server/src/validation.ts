@@ -160,6 +160,25 @@ export function parseClientMessage(text: string): MessageParseResult {
       }
       return { ok: true, message: { version: 1, type: 'damage-report', damage } };
     }
+    case 'impact-report': {
+      const targetKind = parsed.targetKind;
+      if (
+        targetKind !== 'vehicle' &&
+        targetKind !== 'pedestrian' &&
+        targetKind !== 'police' &&
+        targetKind !== 'prop'
+      ) {
+        return failure('INVALID_IMPACT', 'Impact target is invalid.');
+      }
+      const hardness = finiteNumber(parsed.hardness);
+      if (hardness === null || hardness < 0 || hardness > 100) {
+        return failure('INVALID_IMPACT', 'Impact hardness is invalid.');
+      }
+      return {
+        ok: true,
+        message: { version: 1, type: 'impact-report', targetKind, hardness },
+      };
+    }
     case 'race-create': {
       if (typeof parsed.title !== 'string') {
         return failure('INVALID_RACE', 'Race name must be text.');

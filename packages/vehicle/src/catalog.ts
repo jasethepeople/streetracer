@@ -16,16 +16,57 @@ export interface VehicleDefinition {
     track: number;
     wheelRadius: number;
   }>;
-  readonly handling: Readonly<{
-    massKg: number;
-    engineForce: number;
-    brakeForce: number;
-    maxSpeedMps: number;
-    maxReverseMps: number;
-    steeringRadians: number;
-    grip: number;
-    suspensionStiffness: number;
-  }>;
+  readonly handling: Readonly<
+    {
+      massKg: number;
+      engineForce: number;
+      brakeForce: number;
+      maxSpeedMps: number;
+      maxReverseMps: number;
+      steeringRadians: number;
+      grip: number;
+      suspensionStiffness: number;
+    } & Required<VehicleHandlingExtras>
+  >;
+}
+
+/**
+ * Extended driving-feel fields. Optional in mod manifests for backwards
+ * compatibility; every field gets a default applied at parse time.
+ */
+export interface VehicleHandlingExtras {
+  /** Speed below which full steering lock is always available. */
+  steerFullLockSpeedMps: number;
+  /** Speed at which available steering lock has fallen to about half. */
+  steerFalloffSpeedMps: number;
+  /** Shape of the steering falloff curve (higher = holds lock longer). */
+  steerFalloffPower: number;
+  /** Steering ramp-in rate toward full lock, in radians per second. */
+  steerRateRadiansPerSecond: number;
+  /** Steering rate back to center, in radians per second (faster than turn-in). */
+  steerReturnRateRadiansPerSecond: number;
+  /** Shape of the engine-force taper toward top speed. */
+  engineTaperExponent: number;
+  /** Quadratic aerodynamic drag coefficient (N per (m/s)^2). */
+  dragCoefficient: number;
+  /** Linear rolling-resistance coefficient (N per m/s). */
+  rollingResistance: number;
+  /** Multiplier on rear lateral grip while the handbrake is held (drift). */
+  handbrakeGripFactor: number;
+  /** Fraction of engine force on the front axle (0 = rear-wheel drive). */
+  driveSplitFront: number;
+  /** Suspension rest length in meters. */
+  suspensionRestLengthMeters: number;
+  /** Maximum suspension travel before and after rest, in meters. */
+  suspensionTravelMeters: number;
+  /** Suspension damping while compressing. */
+  suspensionCompressionDamping: number;
+  /** Suspension damping while relaxing. */
+  suspensionRelaxationDamping: number;
+  /** Angular damping of the chassis (body-roll and pitch settling). */
+  angularDamping: number;
+  /** Center of mass offset below the chassis collider center, in meters. */
+  centerOfMassDropMeters: number;
 }
 
 export interface VehicleModManifest {
@@ -36,6 +77,26 @@ export interface VehicleModManifest {
   readonly description: string;
   readonly vehicles: readonly VehicleDefinition[];
 }
+
+/** Defaults for the extended handling fields used when a mod omits them. */
+export const DEFAULT_HANDLING_EXTRAS: Required<VehicleHandlingExtras> = {
+  steerFullLockSpeedMps: 8,
+  steerFalloffSpeedMps: 22,
+  steerFalloffPower: 1.1,
+  steerRateRadiansPerSecond: 4.2,
+  steerReturnRateRadiansPerSecond: 6.5,
+  engineTaperExponent: 2,
+  dragCoefficient: 0.42,
+  rollingResistance: 9,
+  handbrakeGripFactor: 0.5,
+  driveSplitFront: 0.3,
+  suspensionRestLengthMeters: 0.32,
+  suspensionTravelMeters: 0.24,
+  suspensionCompressionDamping: 3.5,
+  suspensionRelaxationDamping: 5.2,
+  angularDamping: 1.1,
+  centerOfMassDropMeters: 0.16,
+};
 
 export const STARTING_VEHICLE_ID = 'sedan';
 export const VEHICLE_CATALOG: readonly VehicleDefinition[] = validateCatalog(vehicleData);
@@ -157,6 +218,102 @@ function parseVehicleDefinition(entry: unknown): VehicleDefinition {
       steeringRadians: numberField(entry.handling.steeringRadians, 0.1, 1.2),
       grip: numberField(entry.handling.grip, 1, 12),
       suspensionStiffness: numberField(entry.handling.suspensionStiffness, 5, 150),
+      steerFullLockSpeedMps: optionalNumberField(
+        entry.handling.steerFullLockSpeedMps,
+        0,
+        40,
+        DEFAULT_HANDLING_EXTRAS.steerFullLockSpeedMps,
+      ),
+      steerFalloffSpeedMps: optionalNumberField(
+        entry.handling.steerFalloffSpeedMps,
+        2,
+        60,
+        DEFAULT_HANDLING_EXTRAS.steerFalloffSpeedMps,
+      ),
+      steerFalloffPower: optionalNumberField(
+        entry.handling.steerFalloffPower,
+        0.2,
+        3,
+        DEFAULT_HANDLING_EXTRAS.steerFalloffPower,
+      ),
+      steerRateRadiansPerSecond: optionalNumberField(
+        entry.handling.steerRateRadiansPerSecond,
+        0.5,
+        30,
+        DEFAULT_HANDLING_EXTRAS.steerRateRadiansPerSecond,
+      ),
+      steerReturnRateRadiansPerSecond: optionalNumberField(
+        entry.handling.steerReturnRateRadiansPerSecond,
+        0.5,
+        30,
+        DEFAULT_HANDLING_EXTRAS.steerReturnRateRadiansPerSecond,
+      ),
+      engineTaperExponent: optionalNumberField(
+        entry.handling.engineTaperExponent,
+        0.5,
+        6,
+        DEFAULT_HANDLING_EXTRAS.engineTaperExponent,
+      ),
+      dragCoefficient: optionalNumberField(
+        entry.handling.dragCoefficient,
+        0,
+        5,
+        DEFAULT_HANDLING_EXTRAS.dragCoefficient,
+      ),
+      rollingResistance: optionalNumberField(
+        entry.handling.rollingResistance,
+        0,
+        100,
+        DEFAULT_HANDLING_EXTRAS.rollingResistance,
+      ),
+      handbrakeGripFactor: optionalNumberField(
+        entry.handling.handbrakeGripFactor,
+        0.05,
+        1,
+        DEFAULT_HANDLING_EXTRAS.handbrakeGripFactor,
+      ),
+      driveSplitFront: optionalNumberField(
+        entry.handling.driveSplitFront,
+        0,
+        1,
+        DEFAULT_HANDLING_EXTRAS.driveSplitFront,
+      ),
+      suspensionRestLengthMeters: optionalNumberField(
+        entry.handling.suspensionRestLengthMeters,
+        0.1,
+        1.5,
+        DEFAULT_HANDLING_EXTRAS.suspensionRestLengthMeters,
+      ),
+      suspensionTravelMeters: optionalNumberField(
+        entry.handling.suspensionTravelMeters,
+        0.05,
+        1,
+        DEFAULT_HANDLING_EXTRAS.suspensionTravelMeters,
+      ),
+      suspensionCompressionDamping: optionalNumberField(
+        entry.handling.suspensionCompressionDamping,
+        0.1,
+        30,
+        DEFAULT_HANDLING_EXTRAS.suspensionCompressionDamping,
+      ),
+      suspensionRelaxationDamping: optionalNumberField(
+        entry.handling.suspensionRelaxationDamping,
+        0.1,
+        30,
+        DEFAULT_HANDLING_EXTRAS.suspensionRelaxationDamping,
+      ),
+      angularDamping: optionalNumberField(
+        entry.handling.angularDamping,
+        0,
+        10,
+        DEFAULT_HANDLING_EXTRAS.angularDamping,
+      ),
+      centerOfMassDropMeters: optionalNumberField(
+        entry.handling.centerOfMassDropMeters,
+        0,
+        1,
+        DEFAULT_HANDLING_EXTRAS.centerOfMassDropMeters,
+      ),
     },
   };
   if (
@@ -181,6 +338,16 @@ function numberField(value: unknown, minimum: number, maximum: number): number {
     throw new Error('Vehicle catalog number is invalid.');
   }
   return value;
+}
+
+function optionalNumberField(
+  value: unknown,
+  minimum: number,
+  maximum: number,
+  fallback: number,
+): number {
+  if (value === undefined) return fallback;
+  return numberField(value, minimum, maximum);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

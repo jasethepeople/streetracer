@@ -8,6 +8,7 @@ import type {
   MissionOffer,
   PlayerProfile,
 } from '@openstreet-racer/shared';
+import { WANTED_MAX_LEVEL } from '@openstreet-racer/shared';
 import { STARTING_VEHICLE_ID } from '@openstreet-racer/vehicle/catalog';
 
 const STORE_VERSION = 1;
@@ -209,6 +210,12 @@ export class PlayerStore {
     return { areaKey, raceId, entries: entries.slice(0, 10) };
   }
 
+  /** Ids of every player known to the store (used for ledger actor bindings). */
+  async listPlayerIds(): Promise<string[]> {
+    await this.ensureLoaded();
+    return [...this.players.keys()];
+  }
+
   async close(): Promise<void> {
     await this.ensureLoaded();
     await this.writeQueue;
@@ -287,6 +294,8 @@ function createPlayer(anonymousPlayerId: string, handle: string): StoredPlayer {
       damage: 0,
       totalMissions: 0,
       activeMission: null,
+      wantedLevel: 0,
+      wantedHeat: 0,
     },
     handle,
     areaScores: {},
@@ -336,6 +345,8 @@ function sanitizeProfile(profile: PlayerProfile, anonymousPlayerId: string): Pla
     damage: clampInteger(profile.damage, 0, 100),
     totalMissions: clampInteger(profile.totalMissions, 0, 1_000_000_000),
     activeMission: profile.activeMission ? cloneMission(profile.activeMission) : null,
+    wantedLevel: clampInteger(profile.wantedLevel, 0, WANTED_MAX_LEVEL),
+    wantedHeat: clampNumber(profile.wantedHeat, 0, 1),
   };
 }
 
@@ -362,6 +373,8 @@ function parseStoredPlayer(id: string, value: unknown): StoredPlayer | null {
       damage: source.damage,
       totalMissions: source.totalMissions,
       activeMission: parseActiveMission(source.activeMission),
+      wantedLevel: typeof source.wantedLevel === 'number' ? source.wantedLevel : 0,
+      wantedHeat: typeof source.wantedHeat === 'number' ? source.wantedHeat : 0,
     },
     id,
   );
@@ -464,4 +477,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isMissingFile(error: unknown): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT';
+}
+
+function clampNumber(value: number, minimum: number, maximum: number): number {
+  return Number.isFinite(value) ? Math.max(minimum, Math.min(maximum, value)) : minimum;
 }

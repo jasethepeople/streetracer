@@ -38,6 +38,18 @@ export const ROUTE_WINDOW_MS = 60_000;
 export const ROUTES_PER_WINDOW = 2;
 export const MAX_RACE_WAYPOINTS = 5;
 export const MIN_RACE_LEG_METERS = 100;
+export const WANTED_SIGHT_RADIUS_METERS = 90;
+
+export type PoliceUnitMode = 'chase' | 'roadblock' | 'disabled';
+
+export interface PoliceUnitState {
+  readonly id: string;
+  readonly mode: PoliceUnitMode;
+  readonly position: Readonly<LonLat>;
+  readonly headingRadians: number;
+  readonly speedMetersPerSecond: number;
+  readonly damage: number;
+}
 
 export interface NetworkCarState {
   readonly vehicleId?: string;
@@ -87,6 +99,8 @@ export interface WorldSnapshot {
   readonly controls: readonly TrafficControlSnapshot[];
   readonly serverTimeMs: number;
 }
+
+export type ImpactTargetKind = 'vehicle' | 'pedestrian' | 'police' | 'prop';
 
 export interface RouteResult {
   readonly requestId: number;
@@ -152,11 +166,18 @@ export type ClientMessage =
   | { readonly version: 1; readonly type: 'damage-report'; readonly damage: number }
   | {
       readonly version: 1;
+      readonly type: 'impact-report';
+      readonly hardness: number;
+      readonly targetKind: ImpactTargetKind;
+    }
+  | {
+      readonly version: 1;
       readonly type: 'race-create';
       readonly title: string;
       readonly destination: Readonly<LonLat>;
       readonly waypoints?: readonly Readonly<LonLat>[];
-    };
+    }
+  | { readonly version: 1; readonly type: 'wanted-heat'; readonly heat: number };
 
 export type ServerMessage =
   | {
@@ -211,8 +232,32 @@ export type ServerMessage =
       readonly activeMission: ActiveMission | null;
     }
   | { readonly version: 1; readonly type: 'progress'; readonly profile: PlayerProfile }
+  | {
+      readonly version: 1;
+      readonly type: 'busted';
+      readonly fineCents: number;
+      readonly respawnAt: Readonly<LonLat>;
+      readonly serverTimeMs: number;
+    }
+  | {
+      readonly version: 1;
+      readonly type: 'wrecked';
+      readonly repairBillCents: number;
+      readonly respawnAt: Readonly<LonLat>;
+      readonly serverTimeMs: number;
+    }
   | { readonly version: 1; readonly type: 'leaderboard'; readonly snapshot: LeaderboardSnapshot }
   | { readonly version: 1; readonly type: 'race-created'; readonly offer: MissionOffer }
+  | {
+      readonly version: 1;
+      readonly type: 'pursuit';
+      readonly level: number;
+      readonly heat: number;
+      readonly cooldownActive: boolean;
+      readonly police: readonly PoliceUnitState[];
+      readonly sightRadiusMeters: number;
+      readonly serverTimeMs: number;
+    }
   | {
       readonly version: 1;
       readonly type: 'error';

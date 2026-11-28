@@ -4,9 +4,26 @@ import type { ChunkGeometry, TileCell } from '@openstreet-racer/world';
 import { lonLatToLocalMeters } from '@openstreet-racer/world';
 
 import { getVehicleDefinition, STARTING_VEHICLE_ID, type VehicleDefinition } from './catalog';
+import {
+  advanceSteeringAngle,
+  computeDriveForces,
+  rearGripMultiplier,
+  resistiveForce,
+  steeringAngleRadians,
+} from './driving-model';
 
-const DEFAULT_WHEEL_REST_LENGTH = 0.24;
-const MINIMUM_CHASSIS_START_HEIGHT = 0.78;
+const MINIMUM_CHASSIS_START_HEIGHT = 0.5;
+const GRAVITY = 9.81;
+/** Handbrake rear-axle deceleration target, in meters per second squared. */
+const HANDBRAKE_DECEL = 6;
+/** Cosmetic body-roll cap: radians per second squared of roll at full demand. */
+const MAX_ROLL_ACCEL = 0.7;
+/** Body roll soft-stop angle: roll torque fades out past this lean. */
+const MAX_BODY_ROLL_RADIANS = 0.16;
+/** Bike-lean PD gains, scaled by the chassis roll inertia. */
+const BIKE_LEAN_PROPORTIONAL_GAIN = 34;
+const BIKE_LEAN_DERIVATIVE_GAIN = 6.5;
+const BIKE_MAX_LEAN_RADIANS = 0.55;
 
 export class RapierVehicle {
   private readonly world: RAPIER.World;
@@ -20,11 +37,18 @@ export class RapierVehicle {
   private rearWheels: readonly number[] = [];
   private damage = 0;
   private lastImpactAtMs = 0;
+  private simulatedTimeMs = 0;
+  private steeringState = 0;
+  private handlingExtras: VehicleDefinition['handling'];
+
+  /** Invoked when the chassis takes a hard collision (impact speed delta in m/s). */
+  onImpact: ((impactMetersPerSecond: number) => void) | null = null;
 
   private constructor(world: RAPIER.World, origin: LonLat, vehicleId: string) {
     this.world = world;
     this.origin = { ...origin };
     this.definition = getVehicleDefinition(vehicleId);
+    this.handlingExtras = this.definition.handling;
     this.world.timestep = 1 / 60;
     const groundBody = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
     this.world.createCollider(
@@ -41,50 +65,84 @@ export class RapierVehicle {
 
   static async create(origin: LonLat, vehicleId = STARTING_VEHICLE_ID): Promise<RapierVehicle> {
     await RAPIER.init();
-    return new RapierVehicle(new RAPIER.World({ x: 0, y: -9.81, z: 0 }), origin, vehicleId);
+    return new RapierVehicle(new RAPIER.World({ x: 0, y: -GRAVITY, z: 0 }), origin, vehicleId);
   }
 
   step(input: PlayerInput, deltaSeconds: number): CarState {
-    const delta = clamp(deltaSeconds, 0, 1 / 30);
-    const speed = this.controller.currentVehicleSpeed();
+    const delta = clamp(deltaSeconds, 0, 1 / 30) || 1 / 60;
+    // Rapier's addForce/addTorque persist across steps, so per-step forces
+    // (drag, body-language torques) must start from a clean slate.
+    this.chassis.resetForces(true);
+    this.chassis.resetTorques(true);
+    const velocity = this.chassis.linvel();
+    const rotation = this.chassis.rotation();
+    const forward = rotateVector(rotation, 0, 0, 1);
+    const speed = velocity.x * forward.x + velocity.z * forward.z;
     const damageFactor = 1 - this.damage * 0.0045;
     const steeringFactor = 1 - this.damage * 0.0025;
-    let engineForce = 0;
-    let braking = 0;
+    const handling = this.handlingExtras;
+    const mass = handling.massKg;
 
-    if (input.brake > 0) {
-      if (speed > 0.45) braking = clamp(input.brake, 0, 1) * this.definition.handling.brakeForce;
-      else engineForce = -clamp(input.brake, 0, 1) * this.definition.handling.engineForce * 0.76;
-    } else if (input.throttle > 0) {
-      if (speed < -0.45)
-        braking = clamp(input.throttle, 0, 1) * this.definition.handling.brakeForce * 0.7;
-      else
-        engineForce =
-          clamp(input.throttle, 0, 1) * this.definition.handling.engineForce * damageFactor;
-    }
+    // 1. Steering: smooth ramp in/out, speed-sensitive lock, return to center.
+    this.steeringState = advanceSteeringAngle(
+      this.steeringState,
+      steeringAngleRadians(input.steer, speed, handling) * steeringFactor,
+      delta,
+      handling,
+    );
+    const steerAngle = this.steeringState;
+    for (const wheel of this.frontWheels) this.controller.setWheelSteering(wheel, -steerAngle);
 
-    if (speed >= this.definition.handling.maxSpeedMps && engineForce > 0) engineForce = 0;
-    if (speed <= -this.definition.handling.maxReverseMps && engineForce < 0) engineForce = 0;
+    // 2. Drive forces: engine taper, brake, reverse, engine braking.
+    const drive = computeDriveForces(input, speed, handling, damageFactor);
+    const frontSplit = handling.driveSplitFront;
+    const frontEnginePerWheel =
+      (drive.engineForce * frontSplit) / this.frontWheels.length;
+    const rearEnginePerWheel =
+      (drive.engineForce * (1 - frontSplit)) / this.rearWheels.length;
+    // Brakes are impulse caps in the controller: convert force to per-wheel impulse.
+    const brakeImpulse = (drive.brakeForce * delta) / this.controller.numWheels();
     const handbrake = clamp(input.handbrake, 0, 1);
+    const handbrakeRearImpulse = (mass * HANDBRAKE_DECEL * handbrake * delta) / this.rearWheels.length;
+    const rearGrip = handling.grip * rearGripMultiplier(handbrake, handling);
+
     for (const wheel of this.frontWheels) {
-      this.controller.setWheelSteering(
-        wheel,
-        -clamp(input.steer, -1, 1) * this.definition.handling.steeringRadians * steeringFactor,
-      );
-      this.controller.setWheelEngineForce(wheel, (engineForce / this.frontWheels.length) * 0.3);
-      this.controller.setWheelBrake(wheel, braking + handbrake * 450);
+      this.controller.setWheelEngineForce(wheel, frontEnginePerWheel);
+      this.controller.setWheelBrake(wheel, brakeImpulse);
+      this.controller.setWheelFrictionSlip(wheel, handling.grip);
     }
     for (const wheel of this.rearWheels) {
-      this.controller.setWheelSteering(wheel, 0);
-      this.controller.setWheelEngineForce(wheel, (engineForce / this.rearWheels.length) * 0.7);
-      this.controller.setWheelBrake(wheel, braking + handbrake * 1_800);
+      this.controller.setWheelEngineForce(wheel, rearEnginePerWheel);
+      this.controller.setWheelBrake(wheel, brakeImpulse + handbrakeRearImpulse);
+      this.controller.setWheelFrictionSlip(wheel, rearGrip);
     }
+
+    // 3. Aerodynamic drag and rolling resistance, mirrored by the stepper.
+    const resistive = resistiveForce(speed, handling);
+    if (resistive > 0) {
+      const horizontal = Math.hypot(velocity.x, velocity.z);
+      if (horizontal > 0.01) {
+        this.chassis.addForce(
+          { x: (-resistive * velocity.x) / horizontal, y: 0, z: (-resistive * velocity.z) / horizontal },
+          true,
+        );
+      }
+    }
+
+    // 4. Body language: dive under braking, squat on launch, lean in corners.
+    //    Rapier's controller applies tire impulses near the center of mass
+    //    (roll influence is hard-coded), so visible roll and pitch need a
+    //    small torque shim on top of the suspension.
+    this.applyBodyLanguageTorques(speed, drive, rotation);
+
+    // 5. Physics step.
     const speedBeforeStep = Math.hypot(this.chassis.linvel().x, this.chassis.linvel().z);
     this.world.timestep = delta;
     this.controller.updateVehicle(delta);
     this.world.step();
     this.recordImpact(speedBeforeStep);
     this.chassis.wakeUp();
+    this.simulatedTimeMs += delta * 1_000;
     return this.snapshot();
   }
 
@@ -118,11 +176,13 @@ export class RapierVehicle {
     this.world.removeVehicleController(this.controller);
     this.world.removeRigidBody(this.chassis);
     this.definition = nextDefinition;
+    this.handlingExtras = nextDefinition.handling;
     const rig = this.createVehicleRig();
     this.chassis = rig.chassis;
     this.controller = rig.controller;
     this.frontWheels = rig.frontWheels;
     this.rearWheels = rig.rearWheels;
+    this.steeringState = 0;
     this.placeAt(previous.position, previous.headingRadians);
     return this.snapshot();
   }
@@ -142,6 +202,7 @@ export class RapierVehicle {
     this.chassis.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
     this.chassis.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.chassis.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    this.steeringState = 0;
     this.chassis.wakeUp();
   }
 
@@ -200,12 +261,15 @@ export class RapierVehicle {
       RAPIER.RigidBodyDesc.dynamic()
         .setTranslation(0, this.startHeight(), 0)
         .setRotation({ x: 0, y: 1, z: 0, w: 0 })
-        .setAdditionalMass(handling.massKg)
-        .setLinearDamping(0.08)
-        .setAngularDamping(1.4)
-        .lockRotations(),
+        .setLinearDamping(0)
+        .setAngularDamping(handling.angularDamping)
+        .setAdditionalMassProperties(
+          handling.massKg,
+          { x: 0, y: -handling.centerOfMassDropMeters, z: 0 },
+          boxAngularInertia(handling, dimensions),
+          { x: 0, y: 0, z: 0, w: 1 },
+        ),
     );
-    chassis.setEnabledRotations(false, true, false, true);
     chassis.enableCcd(true);
     this.world.createCollider(
       RAPIER.ColliderDesc.cuboid(
@@ -230,41 +294,110 @@ export class RapierVehicle {
             { x: -dimensions.track * 0.5, z: -dimensions.wheelbase * 0.5, axle: rearWheels },
             { x: dimensions.track * 0.5, z: -dimensions.wheelbase * 0.5, axle: rearWheels },
           ];
-    const wheelRestLength =
-      DEFAULT_WHEEL_REST_LENGTH * Math.max(0.6, dimensions.wheelRadius / 0.36);
     for (const wheel of wheelPairs) {
       const index = controller.numWheels();
       controller.addWheel(
         { x: wheel.x, y: -dimensions.height * 0.14, z: wheel.z },
         { x: 0, y: -1, z: 0 },
         { x: -1, y: 0, z: 0 },
-        wheelRestLength,
+        handling.suspensionRestLengthMeters,
         dimensions.wheelRadius,
       );
       wheel.axle.push(index);
       controller.setWheelSuspensionStiffness(index, handling.suspensionStiffness);
-      controller.setWheelSuspensionCompression(index, 5.2);
-      controller.setWheelSuspensionRelaxation(index, 3.8);
-      controller.setWheelMaxSuspensionTravel(index, 0.32);
-      controller.setWheelMaxSuspensionForce(index, handling.massKg * 9.5);
+      controller.setWheelSuspensionCompression(index, handling.suspensionCompressionDamping);
+      controller.setWheelSuspensionRelaxation(index, handling.suspensionRelaxationDamping);
+      controller.setWheelMaxSuspensionTravel(index, handling.suspensionTravelMeters);
+      controller.setWheelMaxSuspensionForce(index, handling.massKg * GRAVITY * 0.55);
       controller.setWheelFrictionSlip(index, handling.grip);
-      controller.setWheelSideFrictionStiffness(index, 1.4);
+      controller.setWheelSideFrictionStiffness(index, 1.0);
     }
     return { chassis, controller, frontWheels, rearWheels };
+  }
+
+  /**
+   * Applies cosmetic roll/pitch torques (cars) or the bike's self-balancing
+   * lean (motorbikes). Tire impulses in Rapier's controller are applied close
+   * to the center of mass, so the chassis alone barely leans; these small
+   * torques restore the visible body language and keep two-wheel vehicles up.
+   */
+  private applyBodyLanguageTorques(
+    speed: number,
+    drive: { engineForce: number; brakeForce: number },
+    rotation: RAPIER.Rotation,
+  ): void {
+    const inContact = Array.from(
+      { length: this.controller.numWheels() },
+      (_, wheel) => this.controller.wheelIsInContact(wheel),
+    ).some(Boolean);
+    if (!inContact) return;
+    const handling = this.handlingExtras;
+    const mass = handling.massKg;
+    const { dimensions } = this.definition;
+    const angvel = this.chassis.angvel();
+    const forward = rotateVector(rotation, 0, 0, 1);
+    const up = rotateVector(rotation, 0, 1, 0);
+    const right = rotateVector(rotation, 1, 0, 0);
+    const rollInertia = boxRollInertia(mass, dimensions, handling.centerOfMassDropMeters);
+    const yawRate = angvel.x * up.x + angvel.y * up.y + angvel.z * up.z;
+    const lateralAccel = speed * yawRate;
+
+    const localTorqueX = 0;
+    let localTorqueZ: number;
+
+    if (this.definition.visual === 'motorbike') {
+      // Self-balancing lean: the bike tips into corners and holds itself up.
+      const targetRoll = clamp(
+        (-lateralAccel / GRAVITY) * 0.9,
+        -BIKE_MAX_LEAN_RADIANS,
+        BIKE_MAX_LEAN_RADIANS,
+      );
+      const currentRoll = Math.asin(clamp(right.y, -1, 1));
+      const rollRate = angvel.x * forward.x + angvel.y * forward.y + angvel.z * forward.z;
+      const correction =
+        BIKE_LEAN_PROPORTIONAL_GAIN * (targetRoll - currentRoll) -
+        BIKE_LEAN_DERIVATIVE_GAIN * rollRate;
+      localTorqueZ = correction * rollInertia;
+    } else {
+      const rollAngle = Math.asin(clamp(right.y, -1, 1));
+      const rollDemand = clamp(lateralAccel / 9, -1, 1);
+      const rollSoftStop = Math.max(0, 1 - Math.abs(rollAngle) / MAX_BODY_ROLL_RADIANS);
+      localTorqueZ = rollDemand * rollSoftStop * MAX_ROLL_ACCEL * rollInertia;
+      // Pitch (dive/squat) comes from the controller's own contact-point
+      // impulses, so no extra torque is applied on the pitch axis.
+    }
+
+    if (localTorqueX === 0 && localTorqueZ === 0) return;
+    const worldTorque = {
+      x: right.x * localTorqueX + forward.x * localTorqueZ,
+      y: right.y * localTorqueX + forward.y * localTorqueZ,
+      z: right.z * localTorqueX + forward.z * localTorqueZ,
+    };
+    this.chassis.addTorque(worldTorque, true);
   }
 
   private recordImpact(speedBeforeStep: number): void {
     const velocity = this.chassis.linvel();
     const speedAfterStep = Math.hypot(velocity.x, velocity.z);
     const impact = speedBeforeStep - speedAfterStep;
-    const timestamp = Date.now();
-    if (speedBeforeStep < 7 || impact < 3.2 || timestamp - this.lastImpactAtMs < 1_200) return;
+    if (speedBeforeStep < 7 || impact < 3.2 || this.simulatedTimeMs - this.lastImpactAtMs < 1_200)
+      return;
     this.damage = Math.min(100, this.damage + clamp((impact - 2.4) * 2.2, 4, 22));
-    this.lastImpactAtMs = timestamp;
+    this.lastImpactAtMs = this.simulatedTimeMs;
+    this.onImpact?.(impact);
   }
 
   private startHeight(): number {
-    return Math.max(MINIMUM_CHASSIS_START_HEIGHT, this.definition.dimensions.height * 0.68);
+    const { dimensions, handling } = this.definition;
+    const wheelCount = this.definition.visual === 'motorbike' ? 2 : 4;
+    const staticCompression = GRAVITY / wheelCount / handling.suspensionStiffness;
+    const rideHeight =
+      dimensions.height * 0.14 +
+      handling.suspensionRestLengthMeters +
+      dimensions.wheelRadius -
+      staticCompression +
+      0.02;
+    return Math.max(MINIMUM_CHASSIS_START_HEIGHT, rideHeight);
   }
 
   private readWheelStates(): WheelState[] {
@@ -275,7 +408,7 @@ export class RapierVehicle {
           x: connection?.x ?? 0,
           y:
             (connection?.y ?? -0.16) -
-            (this.controller.wheelSuspensionLength(index) ?? DEFAULT_WHEEL_REST_LENGTH),
+            (this.controller.wheelSuspensionLength(index) ?? handlingRestLength(this.handlingExtras)),
           z: connection?.z ?? 0,
         },
         rotationRadians: this.controller.wheelRotation(index) ?? 0,
@@ -292,6 +425,66 @@ export class RapierVehicle {
     this.world.free();
     this.chunkBodies.clear();
   }
+}
+
+function handlingRestLength(handling: VehicleDefinition['handling']): number {
+  return handling.suspensionRestLengthMeters;
+}
+
+/**
+ * Rapier's `suspension_stiffness` is mass-normalized (force per unit chassis
+ * mass), so a box-shaped rigid body gets the right angular inertia from its
+ * dimensions plus the center-of-mass drop (parallel-axis theorem).
+ */
+function boxAngularInertia(
+  handling: VehicleDefinition['handling'],
+  dimensions: VehicleDefinition['dimensions'],
+): RAPIER.Vector {
+  const { massKg } = handling;
+  const drop = handling.centerOfMassDropMeters;
+  const shift = massKg * drop * drop;
+  return {
+    x: (massKg / 12) * (dimensions.height ** 2 + dimensions.length ** 2) + shift,
+    y: (massKg / 12) * (dimensions.width ** 2 + dimensions.length ** 2) + shift,
+    z: (massKg / 12) * (dimensions.width ** 2 + dimensions.height ** 2),
+  };
+}
+
+function boxRollInertia(
+  massKg: number,
+  dimensions: VehicleDefinition['dimensions'],
+  drop: number,
+): number {
+  return (massKg / 12) * (dimensions.width ** 2 + dimensions.height ** 2) + massKg * drop * drop;
+}
+
+function rotateVector(
+  rotation: RAPIER.Rotation,
+  x: number,
+  y: number,
+  z: number,
+): { x: number; y: number; z: number } {
+  const qv = { x: rotation.x, y: rotation.y, z: rotation.z };
+  const qw = rotation.w;
+  const v = { x, y, z };
+  const t = cross(qv, v);
+  const u = cross(qv, t);
+  return {
+    x: v.x + 2 * (qw * t.x + u.x),
+    y: v.y + 2 * (qw * t.y + u.y),
+    z: v.z + 2 * (qw * t.z + u.z),
+  };
+}
+
+function cross(
+  a: { x: number; y: number; z: number },
+  b: { x: number; y: number; z: number },
+): { x: number; y: number; z: number } {
+  return {
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+  };
 }
 
 function clamp(value: number, minimum: number, maximum: number): number {

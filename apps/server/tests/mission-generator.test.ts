@@ -46,9 +46,18 @@ describe('real-world mission generation', () => {
     );
     expect(first.some((offer) => offer.pickup.name === 'Corner Market')).toBe(true);
     expect(first.some((offer) => offer.pickup.name === 'Riverside Park')).toBe(true);
-    expect(first.every((offer) => offer.route.length >= 2 && offer.distanceMeters >= 300)).toBe(
-      true,
-    );
+    expect(
+      first
+        .filter((offer) => offer.kind !== 'getaway' && offer.kind !== 'lay-low')
+        .every((offer) => offer.route.length >= 2 && offer.distanceMeters >= 300),
+    ).toBe(true);
+    const layLow = first.find((offer) => offer.kind === 'lay-low');
+    expect(layLow).toBeDefined();
+    expect(layLow?.pickup.id).toBe(layLow?.destination.id);
+    expect(layLow?.checkpoints).toHaveLength(0);
+    const getaway = first.find((offer) => offer.kind === 'getaway');
+    expect(getaway).toBeDefined();
+    expect(getaway?.minimumTimeSeconds).toBeGreaterThanOrEqual(45);
     const timeTrial = first.find((offer) => offer.kind === 'time-trial');
     const race = first.find((offer) => offer.kind === 'checkpoint-race');
     expect(timeTrial?.checkpoints.length).toBeGreaterThan(0);

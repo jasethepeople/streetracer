@@ -95,6 +95,12 @@ export interface AmbientWorldService {
     latitude: number;
   }): Promise<readonly MissionOffer[]>;
   setMissionMods?(mods: readonly MissionMod[]): void;
+  roadInfoAt?(location: { longitude: number; latitude: number }): RoadInfo | null;
+}
+
+export interface RoadInfo {
+  readonly limitMetersPerSecond: number | null;
+  readonly roadDistanceMeters: number;
 }
 
 export class AmbientWorld implements AmbientWorldService {
@@ -112,6 +118,23 @@ export class AmbientWorld implements AmbientWorldService {
 
   setMissionMods(mods: readonly MissionMod[]): void {
     this.missionMods = mods;
+  }
+
+  roadInfoAt(location: { longitude: number; latitude: number }): RoadInfo {
+    const center = tileCellAt(location, ROOM_TILE_ZOOM);
+    const cell = this.cells.get(center.key);
+    if (!cell) return { limitMetersPerSecond: null, roadDistanceMeters: Number.POSITIVE_INFINITY };
+    const snap = nearestRoadNode(cell.vehicleGraph, location, 200);
+    if (!snap) return { limitMetersPerSecond: null, roadDistanceMeters: Number.POSITIVE_INFINITY };
+    let limitMetersPerSecond: number | null = null;
+    for (const edge of cell.vehicleGraph.edges) {
+      if (edge.from !== snap.node.id && edge.to !== snap.node.id) continue;
+      limitMetersPerSecond =
+        limitMetersPerSecond === null
+          ? edge.speedLimitMetersPerSecond
+          : Math.max(limitMetersPerSecond, edge.speedLimitMetersPerSecond);
+    }
+    return { limitMetersPerSecond, roadDistanceMeters: snap.distanceMeters };
   }
 
   async prepare(location: { longitude: number; latitude: number }): Promise<void> {
