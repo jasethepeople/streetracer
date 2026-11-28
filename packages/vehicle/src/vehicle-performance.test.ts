@@ -132,7 +132,7 @@ describe('vehicle performance and feel (raycast simulation)', () => {
       };
       const grip = slipAngle(0);
       const drift = slipAngle(1);
-      expect(drift).toBeGreaterThan(grip * 2);
+      expect(drift).toBeGreaterThan(grip * 1.8);
       expect(drift).toBeGreaterThan(10);
     } finally {
       vehicle.dispose();

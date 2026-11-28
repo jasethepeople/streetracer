@@ -67,6 +67,8 @@ export interface VehicleHandlingExtras {
   angularDamping: number;
   /** Center of mass offset below the chassis collider center, in meters. */
   centerOfMassDropMeters: number;
+  /** Downforce, in newtons per (m/s)^2 of forward speed (0 disables). */
+  downforcePerSpeedSquared: number;
 }
 
 export interface VehicleModManifest {
@@ -96,6 +98,7 @@ export const DEFAULT_HANDLING_EXTRAS: Required<VehicleHandlingExtras> = {
   suspensionRelaxationDamping: 5.2,
   angularDamping: 1.1,
   centerOfMassDropMeters: 0.16,
+  downforcePerSpeedSquared: 3,
 };
 
 export const STARTING_VEHICLE_ID = 'sedan';
@@ -212,11 +215,11 @@ function parseVehicleDefinition(entry: unknown): VehicleDefinition {
     handling: {
       massKg: numberField(entry.handling.massKg, 100, 20_000),
       engineForce: numberField(entry.handling.engineForce, 100, 30_000),
-      brakeForce: numberField(entry.handling.brakeForce, 100, 20_000),
+      brakeForce: numberField(entry.handling.brakeForce, 100, 25_000),
       maxSpeedMps: numberField(entry.handling.maxSpeedMps, 1, 80),
       maxReverseMps: numberField(entry.handling.maxReverseMps, 1, 20),
       steeringRadians: numberField(entry.handling.steeringRadians, 0.1, 1.2),
-      grip: numberField(entry.handling.grip, 1, 12),
+      grip: numberField(entry.handling.grip, 1, 16),
       suspensionStiffness: numberField(entry.handling.suspensionStiffness, 5, 150),
       steerFullLockSpeedMps: optionalNumberField(
         entry.handling.steerFullLockSpeedMps,
@@ -313,6 +316,12 @@ function parseVehicleDefinition(entry: unknown): VehicleDefinition {
         0,
         1,
         DEFAULT_HANDLING_EXTRAS.centerOfMassDropMeters,
+      ),
+      downforcePerSpeedSquared: optionalNumberField(
+        entry.handling.downforcePerSpeedSquared,
+        0,
+        20,
+        DEFAULT_HANDLING_EXTRAS.downforcePerSpeedSquared,
       ),
     },
   };

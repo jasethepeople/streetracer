@@ -30,6 +30,8 @@ export interface DrivingHandling {
   readonly dragCoefficient: number;
   readonly rollingResistance: number;
   readonly handbrakeGripFactor: number;
+  /** Downforce, in newtons per (m/s)^2 of speed (0 disables). Rapier-side only. */
+  readonly downforcePerSpeedSquared?: number;
 }
 
 export const MAX_STEER_INPUT = 1;

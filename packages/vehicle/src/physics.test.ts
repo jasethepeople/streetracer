@@ -55,7 +55,8 @@ describe('deterministic vehicle stepper', () => {
     const moving = { ...createVehicleState(), speedMetersPerSecond: 4 };
     const braking = stepVehicle(moving, { ...neutral, brake: 1 }, 0.05);
     const reversing = stepVehicle(createVehicleState(), { ...neutral, brake: 1 }, 0.05);
-    expect(braking.speedMetersPerSecond).toBeCloseTo(4 - (11000 / 1360) * 0.05, 2);
+    const brakeDecel = getVehicleDefinition('sedan').handling.brakeForce / 1360;
+    expect(braking.speedMetersPerSecond).toBeCloseTo(4 - brakeDecel * 0.05, 2);
     expect(reversing.speedMetersPerSecond).toBeLessThan(0);
     expect(reversing.velocity.y).toBeLessThan(0);
   });

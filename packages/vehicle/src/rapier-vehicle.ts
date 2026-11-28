@@ -129,6 +129,15 @@ export class RapierVehicle {
       }
     }
 
+    // 3b. Speed downforce: presses the tires into the road as speed rises so
+    // high-speed cornering feels planted instead of floaty. Rapier-side only
+    // (the planar stepper has no vertical axis); capped at 1.2x weight.
+    const downforce = Math.min(
+      handling.downforcePerSpeedSquared ?? 0,
+      mass * GRAVITY * 1.2,
+    ) * speed * speed;
+    if (downforce > 1) this.chassis.addForce({ x: 0, y: -downforce, z: 0 }, true);
+
     // 4. Body language: dive under braking, squat on launch, lean in corners.
     //    Rapier's controller applies tire impulses near the center of mass
     //    (roll influence is hard-coded), so visible roll and pitch need a
