@@ -1194,6 +1194,15 @@ body[data-control-mode='touch'] .controls-help {
 .impact-score-toast[hidden] {
   display: none;
 }
+.impact-score-toast[data-milestone='true'] {
+  border-color: rgba(126, 231, 173, 0.6);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.34),
+    0 0 22px rgba(105, 224, 155, 0.32);
+  color: #b8f4d0;
+  font-size: 13px;
+  animation: score-pop 1.8s ease-out both;
+}
 
 .impact-score-toast {
   position: fixed;

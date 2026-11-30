@@ -615,6 +615,15 @@ export class EscapeScoreTracker {
 }
 
 export const STREAK_WINDOW_SECONDS = 5;
+export const MILESTONE_STEP_POINTS = 10_000;
+
+/** Returns the highest 10k-point milestone crossed from previousScore up to totalScore, if any. */
+export function arcadeMilestone(totalScore: number, previousScore: number): number | null {
+  const step = Math.max(1, MILESTONE_STEP_POINTS);
+  const previousBand = Math.floor(Math.max(0, previousScore) / step);
+  const currentBand = Math.floor(Math.max(0, totalScore) / step);
+  return currentBand > previousBand ? currentBand * step : null;
+}
 export const STREAK_STEP_BONUS = 0.25;
 export const MAX_STREAK_MULTIPLIER = 3;
 

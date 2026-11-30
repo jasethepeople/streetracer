@@ -22,6 +22,7 @@ import { haversineMeters, localMetersToLonLat } from '@openstreet-racer/world';
 import { InputController, renderHud } from '@openstreet-racer/ui';
 import { searchCity } from './location';
 import { AmbientWorldStore } from './ambient-store';
+import { arcadeMilestone } from './arcade-score';
 import { VehicleAudio } from './vehicle-audio';
 import { GameMap } from './road-map';
 import { MultiplayerClient, defaultMultiplayerUrl, getOrCreateHandle } from './multiplayer-client';
@@ -90,6 +91,7 @@ let impactScoreToastTimer = 0;
 let arcadeBestScore = 0;
 let arcadeBestLoaded = false;
 let arcadeRecordCelebrated = false;
+let arcadeMilestoneScore = 0;
 let pendingMissionAction = '';
 let pendingMissionActionUntil = 0;
 
@@ -253,6 +255,7 @@ function resetArcadeScore(): void {
   arcadeScore.textContent = '0';
   arcadeCombo.textContent = 'SCORE';
   arcadeRecordCelebrated = false;
+  arcadeMilestoneScore = 0;
   impactScoreToast.hidden = true;
   impactScoreToast.dataset.active = 'false';
   window.clearTimeout(impactScoreToastTimer);
@@ -281,7 +284,16 @@ function recordArcadeReward(
   arcadeRecordCelebrated ||= announceRecord;
   const streakText = streakMultiplier > 1 ? ` · ×${streakMultiplier.toFixed(1)} STREAK` : '';
   const reward = `+${points.toLocaleString('en-US')} · ${combo}× ${label}${streakText}`;
-  impactScoreToast.textContent = announceRecord ? `NEW BEST · ${reward}` : reward;
+  const milestone = arcadeMilestone(score, arcadeMilestoneScore);
+  arcadeMilestoneScore = score;
+  if (milestone) impactScoreToast.dataset.milestone = 'true';
+  else delete impactScoreToast.dataset.milestone;
+  impactScoreToast.textContent = milestone
+    ? `MILESTONE ${milestone.toLocaleString('en-US')} · ${reward}`
+    : announceRecord
+      ? `NEW BEST · ${reward}`
+      : reward;
+  vehicleAudio.playArcadeReward(milestone ? 5 : combo, streakMultiplier);
   impactScoreToast.hidden = false;
   impactScoreToast.dataset.active = 'true';
   window.clearTimeout(impactScoreToastTimer);
@@ -289,7 +301,7 @@ function recordArcadeReward(
     impactScoreToast.dataset.active = 'false';
     impactScoreToast.hidden = true;
   }, 1_500);
-  vehicleAudio.playArcadeReward(combo, streakMultiplier);
+
 }
 
 function respawnPlayer(): void {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AmbientActorState } from '@openstreet-racer/shared';
 import { localMetersToLonLat } from '@openstreet-racer/world';
 import {
+  arcadeMilestone,
   AIR_POINTS_PER_SECOND,
   ESCAPE_POINTS_PER_STAR,
   AirScoreTracker,
@@ -388,5 +389,16 @@ describe('arcade escape scoring', () => {
     expect(tracker.update(1, 1)).toBeNull();
     expect(tracker.update(0, 2)).toBeNull();
     expect(tracker.totalScore).toBe(0);
+  });
+});
+describe('arcade milestones', () => {
+  it('reports each 10k band crossing exactly once', () => {
+    expect(arcadeMilestone(0, 0)).toBeNull();
+    expect(arcadeMilestone(9_999, 0)).toBeNull();
+    expect(arcadeMilestone(10_000, 0)).toBe(10_000);
+    expect(arcadeMilestone(10_000, 10_000)).toBeNull();
+    expect(arcadeMilestone(24_500, 9_000)).toBe(20_000);
+    expect(arcadeMilestone(31_200, 24_500)).toBe(30_000);
+    expect(arcadeMilestone(500, 12_000)).toBeNull();
   });
 });
