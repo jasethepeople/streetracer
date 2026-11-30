@@ -1,0 +1,174 @@
+import { describe, expect, it } from 'vitest';
+import type { AmbientActorState } from '@openstreet-racer/shared';
+import { localMetersToLonLat } from '@openstreet-racer/world';
+import {
+  DriftScoreTracker,
+  MIN_PEDESTRIAN_IMPACT_SPEED_MPS,
+  PedestrianScoreTracker,
+  pedestrianImpactPoints,
+  sweptVehicleContainsPoint,
+} from './arcade-score';
+
+const ORIGIN = { longitude: -104.9903, latitude: 39.7392 };
+
+function actor(
+  id: string,
+  x: number,
+  y: number,
+  kind: AmbientActorState['kind'] = 'pedestrian',
+): AmbientActorState {
+  return {
+    id,
+    kind,
+    position: localMetersToLonLat({ x, y }, ORIGIN),
+    headingRadians: 0,
+    speedMetersPerSecond: 1.3,
+  };
+}
+
+function player(
+  x: number,
+  y: number,
+  speedMetersPerSecond: number,
+  headingRadians = 0,
+  vehicleId = 'sedan',
+) {
+  return {
+    vehicleId,
+    position: { x, y },
+    speedMetersPerSecond,
+    headingRadians,
+  };
+}
+
+describe('arcade pedestrian scoring', () => {
+  it('scores a moving hit once, with a speed-based score and combo multiplier', () => {
+    const tracker = new PedestrianScoreTracker();
+    const pedestrian = actor('person-a', 0, 0);
+    const first = tracker.update(player(0, 0, 10), [pedestrian], ORIGIN, 1);
+    const second = tracker.update(player(0, 0, 10), [pedestrian], ORIGIN, 1.2);
+
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({
+      actorId: 'person-a',
+      points: pedestrianImpactPoints(10, 1),
+      totalScore: pedestrianImpactPoints(10, 1),
+      combo: 1,
+    });
+    expect(second).toEqual([]);
+    expect(tracker.totalScore).toBe(first[0]!.points);
+  });
+
+  it('sweeps the car between frames so fast motion cannot tunnel past a pedestrian', () => {
+    const tracker = new PedestrianScoreTracker();
+    const pedestrian = actor('person-b', 0, 0);
+    tracker.update(player(-10, 0, 30, Math.PI / 2), [pedestrian], ORIGIN, 0.1);
+    const hit = tracker.update(player(10, 0, 30, Math.PI / 2), [pedestrian], ORIGIN, 0.2);
+
+    expect(hit).toHaveLength(1);
+    expect(hit[0]?.speedMetersPerSecond).toBe(30);
+  });
+
+  it('requires a pedestrian and at least the arcade impact speed', () => {
+    const tracker = new PedestrianScoreTracker();
+    expect(
+      tracker.update(
+        player(0, 0, MIN_PEDESTRIAN_IMPACT_SPEED_MPS - 0.1),
+        [actor('slow', 0, 0)],
+        ORIGIN,
+        1,
+      ),
+    ).toEqual([]);
+    expect(tracker.update(player(0, 0, 20), [actor('car', 0, 0, 'vehicle')], ORIGIN, 1)).toEqual(
+      [],
+    );
+  });
+
+  it('keeps car-width checks tight and accounts for a motorbike footprint', () => {
+    expect(
+      sweptVehicleContainsPoint({ x: 0, y: 0 }, { x: 0, y: 0 }, 0, { x: 1.3, y: 0 }, 4.2, 1.84),
+    ).toBe(false);
+    expect(
+      sweptVehicleContainsPoint({ x: 0, y: 0 }, { x: 0, y: 0 }, 0, { x: 0.5, y: 0 }, 2.2, 0.9),
+    ).toBe(true);
+    expect(
+      sweptVehicleContainsPoint({ x: 0, y: 0 }, { x: 0, y: 0 }, 0, { x: 0.9, y: 0 }, 2.2, 0.9),
+    ).toBe(false);
+  });
+
+  it('stacks a short combo, resets after a lull, and allows a new hit after an actor leaves', () => {
+    const tracker = new PedestrianScoreTracker();
+    const first = tracker.update(player(0, 0, 12), [actor('first', 0, 0)], ORIGIN, 1)[0]!;
+    tracker.update(player(0, 0, 12), [], ORIGIN, 2);
+    const second = tracker.update(player(0, 0, 12), [actor('second', 0, 0)], ORIGIN, 3)[0]!;
+    tracker.update(player(0, 0, 12), [], ORIGIN, 10);
+    const third = tracker.update(player(0, 0, 12), [actor('first', 0, 0)], ORIGIN, 11)[0]!;
+
+    expect(first.combo).toBe(1);
+    expect(second.combo).toBe(2);
+    expect(third.combo).toBe(1);
+    expect(tracker.totalScore).toBe(first.points + second.points + third.points);
+  });
+
+  it('resets score, combo, and swept position between runs', () => {
+    const tracker = new PedestrianScoreTracker();
+    tracker.update(player(0, 0, 12), [actor('person', 0, 0)], ORIGIN, 1);
+    tracker.reset();
+    expect(tracker.totalScore).toBe(0);
+    expect(tracker.update(player(0, 0, 12), [actor('person', 0, 0)], ORIGIN, 1)).toHaveLength(1);
+  });
+});
+
+describe('arcade drift scoring', () => {
+  it('banks a satisfying reward for a sustained drift', () => {
+    const tracker = new DriftScoreTracker();
+    for (let frame = 0; frame <= 100; frame += 1) {
+      tracker.update({ sliding: true, slipAmount: 0.6 }, 20, frame / 60);
+    }
+    const reward = tracker.update(null, 20, 101 / 60);
+
+    expect(tracker.totalScore).toBeGreaterThan(0);
+    expect(reward?.combo).toBe(1);
+    expect(reward?.points).toBe(tracker.totalScore);
+  });
+
+  it('builds a combo by chaining drifts', () => {
+    const tracker = new DriftScoreTracker();
+    for (let frame = 0; frame <= 70; frame += 1) {
+      tracker.update({ sliding: true, slipAmount: 0.55 }, 20, frame / 60);
+    }
+    const first = tracker.update(null, 20, 71 / 60);
+    for (let frame = 100; frame <= 170; frame += 1) {
+      tracker.update({ sliding: true, slipAmount: 0.55 }, 20, frame / 60);
+    }
+    const second = tracker.update(null, 20, 171 / 60);
+
+    expect(first?.combo).toBe(1);
+    expect(second?.combo).toBe(2);
+  });
+
+  it('does not score slow driving and banks earned points when a drift ends', () => {
+    const tracker = new DriftScoreTracker();
+    for (let frame = 0; frame <= 30; frame += 1) {
+      tracker.update({ sliding: true, slipAmount: 0.8 }, 8, frame / 60);
+    }
+    expect(tracker.totalScore).toBe(0);
+
+    for (let frame = 31; frame <= 106; frame += 1) {
+      tracker.update({ sliding: true, slipAmount: 0.55 }, 20, frame / 60);
+    }
+    const reward = tracker.update(null, 20, 107 / 60);
+    expect(reward?.points).toBeGreaterThan(0);
+    expect(tracker.totalScore).toBe(reward?.totalScore);
+  });
+
+  it('clears an unfinished drift when the run resets', () => {
+    const tracker = new DriftScoreTracker();
+    for (let frame = 0; frame <= 20; frame += 1) {
+      tracker.update({ sliding: true, slipAmount: 0.8 }, 20, frame / 60);
+    }
+    tracker.reset();
+    expect(tracker.totalScore).toBe(0);
+    expect(tracker.update(null, 20, 1)).toBeNull();
+  });
+});

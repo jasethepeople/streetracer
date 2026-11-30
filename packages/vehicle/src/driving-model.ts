@@ -16,6 +16,28 @@ export interface DriveForces {
   readonly reversing: boolean;
 }
 
+export interface BrakeImpulseDistribution {
+  readonly frontPerWheel: number;
+  readonly rearPerWheel: number;
+}
+
+export function brakeImpulseDistribution(
+  brakeForce: number,
+  deltaSeconds: number,
+  frontBias: number,
+  frontWheelCount: number,
+  rearWheelCount: number,
+): BrakeImpulseDistribution {
+  const totalImpulse = Math.max(0, brakeForce) * Math.max(0, deltaSeconds);
+  const bias = clamp(frontBias, 0.5, 0.85);
+  const frontWheels = Math.max(1, Math.floor(frontWheelCount));
+  const rearWheels = Math.max(1, Math.floor(rearWheelCount));
+  return {
+    frontPerWheel: (totalImpulse * bias) / frontWheels,
+    rearPerWheel: (totalImpulse * (1 - bias)) / rearWheels,
+  };
+}
+
 export interface DrivingHandling {
   readonly engineForce: number;
   readonly brakeForce: number;
@@ -46,7 +68,10 @@ export const DEFAULT_STEER_FULL_LOCK_SPEED_MPS = 8;
  * plateau speed, then progressively less as speed rises, following
  * lock(speed) = 1 / (1 + ((speed - plateau) / falloffSpeed) ^ falloffPower).
  */
-export function steeringLockFraction(speedMetersPerSecond: number, handling: DrivingHandling): number {
+export function steeringLockFraction(
+  speedMetersPerSecond: number,
+  handling: DrivingHandling,
+): number {
   const speed = Math.abs(speedMetersPerSecond);
   const plateau = handling.steerFullLockSpeedMps ?? DEFAULT_STEER_FULL_LOCK_SPEED_MPS;
   if (speed <= plateau) return 1;
@@ -101,6 +126,12 @@ export function advanceSteeringAngle(
 export const LAUNCH_BOOST = 0.22;
 export const LAUNCH_BOOST_SPEED_MPS = 12;
 
+export const HANDBRAKE_DECEL_MPS2 = 1.0;
+
+export function handbrakeSteeringScale(handbrake: number): number {
+  return 1 - clamp(handbrake, 0, 1) * 0.5;
+}
+
 /** Engine force with launch boost, taper toward top speed, plus drag. */
 export function forwardDriveForce(
   throttle: number,
@@ -111,7 +142,10 @@ export function forwardDriveForce(
   const ratio = speed / handling.maxSpeedMps;
   const taper = Math.max(0, 1 - Math.pow(ratio, handling.engineTaperExponent));
   const launch =
-    1 + LAUNCH_BOOST * (handling.launchBoostScale ?? 1) * (1 - Math.min(speed / LAUNCH_BOOST_SPEED_MPS, 1));
+    1 +
+    LAUNCH_BOOST *
+      (handling.launchBoostScale ?? 1) *
+      (1 - Math.min(speed / LAUNCH_BOOST_SPEED_MPS, 1));
   const engine = clamp(throttle, 0, 1) * handling.engineForce * taper * launch;
   return engine;
 }
@@ -123,9 +157,7 @@ export function forwardDriveForce(
  */
 export function resistiveForce(speedMetersPerSecond: number, handling: DrivingHandling): number {
   const speed = Math.abs(speedMetersPerSecond);
-  return (
-    handling.dragCoefficient * speed * speed + handling.rollingResistance * speed
-  );
+  return handling.dragCoefficient * speed * speed + handling.rollingResistance * speed;
 }
 
 /**

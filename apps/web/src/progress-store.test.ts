@@ -35,6 +35,14 @@ describe('local progress store', () => {
     expect(await store.loadProfile()).toEqual(profile);
   });
 
+  it('keeps an arcade personal best across runs and never lowers it', async () => {
+    const store = new ProgressStore(undefined, 'openstreet-racer-best-score-test');
+    expect(await store.loadArcadeBestScore()).toBe(0);
+    await store.saveArcadeBestScore(1850.9);
+    await store.saveArcadeBestScore(1200);
+    expect(await store.loadArcadeBestScore()).toBe(1850);
+  });
+
   it('bounds invalid settings and falls back to safe defaults', async () => {
     const store = new ProgressStore(undefined, 'openstreet-racer-invalid-settings-test');
     const settings = await store.saveSettings({

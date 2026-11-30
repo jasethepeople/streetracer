@@ -7,16 +7,18 @@ import type {
   PoliceUnitState,
   WorldSnapshot,
 } from '@openstreet-racer/shared';
-import {
-  lonLatToLocalMeters,
-  tileCellAt,
-  WORLD_TILE_ZOOM,
-} from '@openstreet-racer/world';
+import { lonLatToLocalMeters, tileCellAt, WORLD_TILE_ZOOM } from '@openstreet-racer/world';
 import type { WorldFeature } from '@openstreet-racer/world';
-import type { RapierVehicle } from '@openstreet-racer/vehicle/rapier';
+import type { RapierVehicle, TractionState } from '@openstreet-racer/vehicle/rapier';
 import { ChunkStreamer } from './chunk-streamer';
 import type { MissionMarker, WorldRenderer } from './world-renderer';
 import type { RemotePlayerRenderState } from './remote-player-store';
+import {
+  DriftScoreTracker,
+  PedestrianScoreTracker,
+  type DriftScoreEvent,
+  type PedestrianImpactScore,
+} from './arcade-score';
 
 export class WorldRuntime {
   private readonly chunks: ChunkStreamer;
@@ -24,6 +26,10 @@ export class WorldRuntime {
   private playerMoved = false;
   private spawnAligned = false;
   private worldSnapshot: WorldSnapshot | null = null;
+  private readonly pedestrianScore = new PedestrianScoreTracker();
+  private pedestrianImpactHandler: ((event: PedestrianImpactScore) => void) | null = null;
+  private readonly driftScore = new DriftScoreTracker();
+  private driftScoreHandler: ((event: DriftScoreEvent) => void) | null = null;
 
   private constructor(
     private readonly renderer: WorldRenderer,
@@ -89,6 +95,18 @@ export class WorldRuntime {
     this.vehicle.onImpact = handler;
   }
 
+  setPedestrianImpactHandler(handler: ((event: PedestrianImpactScore) => void) | null): void {
+    this.pedestrianImpactHandler = handler;
+  }
+
+  setDriftScoreHandler(handler: ((event: DriftScoreEvent) => void) | null): void {
+    this.driftScoreHandler = handler;
+  }
+
+  setBrakeInput(brake: number): void {
+    this.renderer.setBrakeInput(brake);
+  }
+
   updatePursuit(police: readonly PoliceUnitState[], origin: LonLat, wantedLevel: number): void {
     this.renderer.updatePursuit(police, origin, wantedLevel);
   }
@@ -125,6 +143,8 @@ export class WorldRuntime {
     this.vehicle.reset(origin);
     this.renderer.reset(origin);
     this.worldSnapshot = null;
+    this.pedestrianScore.reset();
+    this.driftScore.reset();
     this.renderer.setRoute(null);
     this.renderer.setMissionMarkers([]);
     this.updateChunks(origin);
@@ -135,6 +155,8 @@ export class WorldRuntime {
     this.origin = { ...nextOrigin };
     this.vehicle.shiftOrigin(shift, nextOrigin);
     this.renderer.shiftOrigin(shift, nextOrigin);
+    this.pedestrianScore.resetPosition();
+    this.driftScore.resetStreak();
   }
 
   render(
@@ -145,8 +167,34 @@ export class WorldRuntime {
   ): void {
     const stats = this.chunks.getStats();
     this.renderer.setStreamStats(stats, this.vehicle.chunkCount);
-    this.renderer.setTractionState(this.vehicle.getTractionState());
+    const traction: TractionState | null = this.vehicle.getTractionState();
+    this.renderer.setTractionState(traction);
     this.renderer.updateAmbientWorld(this.worldSnapshot, state.origin);
+    const player = state.cars[0];
+    const actors = this.worldSnapshot?.status === 'ready' ? this.worldSnapshot.actors : [];
+    for (const event of this.pedestrianScore.update(player, actors, state.origin, elapsedSeconds)) {
+      this.renderer.hitPedestrian(
+        event.actorId,
+        elapsedSeconds,
+        player.headingRadians,
+        event.speedMetersPerSecond,
+      );
+      this.pedestrianImpactHandler?.({
+        ...event,
+        totalScore: this.pedestrianScore.totalScore + this.driftScore.totalScore,
+      });
+    }
+    const driftEvent = this.driftScore.update(
+      traction,
+      player.speedMetersPerSecond,
+      elapsedSeconds,
+    );
+    if (driftEvent) {
+      this.driftScoreHandler?.({
+        ...driftEvent,
+        totalScore: this.pedestrianScore.totalScore + driftEvent.totalScore,
+      });
+    }
     this.renderer.render(state, elapsedSeconds, deltaSeconds, remotePlayers);
   }
 
@@ -179,7 +227,7 @@ export class WorldRuntime {
     this.renderer.setDebugVisible(this.rendererDebugVisible);
   }
 
-  toggleCameraMode(): 'chase' | 'hood' {
+  toggleCameraMode(): 'map' | 'chase' | 'hood' {
     return this.renderer.toggleCameraMode();
   }
 
@@ -213,10 +261,7 @@ export function worldRoadLines(features: readonly WorldFeature[], origin: LonLat
   return lines;
 }
 
-export function worldBuildingRings(
-  features: readonly WorldFeature[],
-  origin: LonLat,
-): Point2[][] {
+export function worldBuildingRings(features: readonly WorldFeature[], origin: LonLat): Point2[][] {
   const rings: Point2[][] = [];
   for (const feature of features) {
     if (feature.layer !== 'building') continue;

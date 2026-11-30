@@ -11,9 +11,9 @@ const THROTTLE = { steer: 0, throttle: 1, brake: 0, handbrake: 0 };
 it('measures', async () => {
   for (const v of VEHICLE_CATALOG) {
     const veh = await RapierVehicle.create(origin.center, v.id);
-    let z = NaN, top = 0, pose = veh.snapshot();
+    let z = NaN, top = 0;
     for (let s = 0; s < 3600; s++) {
-      pose = veh.step(THROTTLE, DT);
+      const pose = veh.step(THROTTLE, DT);
       top = Math.max(top, pose.speedMetersPerSecond);
       if (Number.isNaN(z) && pose.speedMetersPerSecond >= SIXTY) z = (s+1)*DT;
     }

@@ -92,6 +92,13 @@
         </div>
       </form>
       <div
+        id="impact-score-toast"
+        class="impact-score-toast"
+        role="status"
+        aria-live="polite"
+        hidden
+      ></div>
+      <div
         id="wanted-stars"
         class="wanted-stars"
         role="status"
@@ -114,6 +121,15 @@
         <div class="speed-caption">SPEED</div>
         <div id="speed" class="speed-value">0 km/h</div>
         <div id="street" class="street-name">Finding a street…</div>
+        <div class="arcade-scoreline">
+          <span class="arcade-score-label">MAYHEM</span>
+          <strong id="arcade-score">0</strong>
+          <span id="arcade-combo" class="arcade-combo">SCORE</span>
+        </div>
+        <div class="arcade-bestline" aria-label="Personal best score">
+          <span>PERSONAL BEST</span>
+          <strong id="arcade-best">0</strong>
+        </div>
         <div id="world-status" class="world-status" role="status" aria-live="polite">
           Road network loading…
         </div>
@@ -174,9 +190,9 @@
         class="camera-toggle"
         type="button"
         aria-pressed="false"
-        aria-label="Switch to hood camera"
+        aria-label="Switch to chase camera"
       >
-        Hood view
+        Chase view
       </button>
       <div id="debug-overlay" class="debug-overlay" aria-live="polite" hidden></div>
       <div id="joystick" class="joystick" aria-label="Touch driving joystick" role="application">

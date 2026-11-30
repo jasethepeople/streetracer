@@ -253,6 +253,30 @@ export class VehicleAudio {
     burst.stop(now + 0.26);
   }
 
+  playArcadeReward(combo: number): void {
+    const context = this.context;
+    if (!context || !this.master) return;
+    if (context.state === 'suspended') void context.resume();
+    const baseFrequency = 440 + (clamp(Math.floor(combo), 1, 5) - 1) * 48;
+    const now = context.currentTime;
+    const intervals = [1, 1.25, 1.5];
+
+    intervals.forEach((interval, index) => {
+      const startsAt = now + index * 0.055;
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.setValueAtTime(baseFrequency * interval, startsAt);
+      gain.gain.setValueAtTime(0.0001, startsAt);
+      gain.gain.exponentialRampToValueAtTime(0.085, startsAt + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startsAt + 0.2);
+      oscillator.connect(gain);
+      gain.connect(this.master!);
+      oscillator.start(startsAt);
+      oscillator.stop(startsAt + 0.21);
+    });
+  }
+
   setSiren(active: boolean): void {
     this.sirenActive = active;
     const context = this.context;

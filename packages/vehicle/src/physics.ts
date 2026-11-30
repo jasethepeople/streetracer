@@ -3,6 +3,8 @@ import { getVehicleDefinition, STARTING_VEHICLE_ID } from './catalog';
 import {
   advanceSteeringAngle,
   computeDriveForces,
+  HANDBRAKE_DECEL_MPS2,
+  handbrakeSteeringScale,
   rearGripMultiplier,
   resistiveForce,
   steeringAngleRadians,
@@ -24,8 +26,6 @@ const LATERAL_GRIP_ACCEL_PER_GRIP = 9.0;
 const FULL_GRIP_ALIGNMENT_RATE = 14;
 /** Velocity-alignment rate while the rear tires are sliding (handbrake drift). */
 const DRIFT_ALIGNMENT_RATE = 1.4;
-/** Handbrake deceleration, in meters per second squared. */
-const HANDBRAKE_DECEL = 6;
 
 export function createVehicleState(
   id = 'player',
@@ -83,7 +83,9 @@ export function stepVehicle(
   const previousSteering = state.wheels[0]?.steeringRadians ?? 0;
   const smoothed = advanceSteeringAngle(
     -previousSteering,
-    steeringAngleRadians(input.steer, speed, handling) * steeringFactor,
+    steeringAngleRadians(input.steer, speed, handling) *
+      handbrakeSteeringScale(input.handbrake) *
+      steeringFactor,
     delta,
     handling,
   );
@@ -94,7 +96,7 @@ export function stepVehicle(
   speed += (drive.engineForce / handling.massKg) * delta;
   speed = moveTowardZero(speed, (drive.brakeForce / handling.massKg) * delta);
   speed = moveTowardZero(speed, (resistiveForce(speed, handling) / handling.massKg) * delta);
-  if (handbrake > 0) speed = moveTowardZero(speed, HANDBRAKE_DECEL * handbrake * delta);
+  if (handbrake > 0) speed = moveTowardZero(speed, HANDBRAKE_DECEL_MPS2 * handbrake * delta);
   speed = clamp(speed, -handling.maxReverseMps, handling.maxSpeedMps);
 
   // Lateral: kinematic steering (bicycle model) capped by the front tires'

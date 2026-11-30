@@ -45,6 +45,10 @@ const element = <T extends HTMLElement>(id: string): T => {
 };
 
 const mapError = element<HTMLDivElement>('map-error');
+const arcadeScore = element<HTMLElement>('arcade-score');
+const arcadeCombo = element<HTMLElement>('arcade-combo');
+const arcadeBest = element<HTMLElement>('arcade-best');
+const impactScoreToast = element<HTMLElement>('impact-score-toast');
 const searchMessage = element<HTMLParagraphElement>('search-message');
 const cityForm = element<HTMLFormElement>('city-search');
 const cityQuery = element<HTMLInputElement>('city-query');
@@ -82,6 +86,10 @@ let currentSettings: GameSettings = DEFAULT_GAME_SETTINGS;
 let currentProfile: PlayerProfile | null = null;
 let reportedDamage = 0;
 let nextDamageReportAt = 0;
+let impactScoreToastTimer = 0;
+let arcadeBestScore = 0;
+let arcadeBestLoaded = false;
+let arcadeRecordCelebrated = false;
 let pendingMissionAction = '';
 let pendingMissionActionUntil = 0;
 
@@ -156,6 +164,11 @@ void progressStore.loadProfile().then((profile) => {
   currentProfile = profile;
   gameMenu.setProfile(profile);
 });
+void progressStore.loadArcadeBestScore().then((score) => {
+  arcadeBestScore = Math.max(arcadeBestScore, score);
+  arcadeBest.textContent = arcadeBestScore.toLocaleString('en-US');
+  arcadeBestLoaded = true;
+});
 
 void progressStore.loadSettings().then((settings) => applySettings(settings, true));
 masterVolume.value = String(vehicleAudio.volume);
@@ -188,7 +201,8 @@ refreshFullscreenButton();
 // TV hint: let the player know a controller was picked up.
 controls.setOnGamepadChange((connected) => {
   if (connected && statusMessage.startsWith('WASD')) {
-    statusMessage = 'Controller connected — left stick steers · A/RT gas · B/LT brake · X handbrake';
+    statusMessage =
+      'Controller connected — left stick steers · A/RT gas · B/LT brake · X handbrake';
   }
 });
 
@@ -218,6 +232,7 @@ function startAt(location: LonLat, label: string, status: string): void {
   gameMap.follow(origin, 0);
   ambientWorldStore.clear();
   wantedSystem.reset();
+  resetArcadeScore();
   latestPursuitUnits = [];
   latestPursuitWantedLevel = 0;
   wantedStars.hidden = true;
@@ -232,6 +247,47 @@ function startAt(location: LonLat, label: string, status: string): void {
   if (currentProfile?.activeMission) renderActiveMission();
 
   multiplayer?.relocate();
+}
+
+function resetArcadeScore(): void {
+  arcadeScore.textContent = '0';
+  arcadeCombo.textContent = 'SCORE';
+  arcadeRecordCelebrated = false;
+  impactScoreToast.hidden = true;
+  impactScoreToast.dataset.active = 'false';
+  window.clearTimeout(impactScoreToastTimer);
+}
+
+function recordArcadeReward(
+  totalScore: number,
+  points: number,
+  combo: number,
+  label: 'COMBO' | 'DRIFT',
+): void {
+  const score = Math.max(0, Math.floor(totalScore));
+  arcadeScore.textContent = score.toLocaleString('en-US');
+  arcadeCombo.textContent = `${combo}× ${label}`;
+  const recordNow = score > arcadeBestScore;
+  if (recordNow) {
+    arcadeBestScore = score;
+    arcadeBest.textContent = score.toLocaleString('en-US');
+    void progressStore.saveArcadeBestScore(score).then((saved) => {
+      arcadeBestScore = Math.max(arcadeBestScore, saved);
+      arcadeBest.textContent = arcadeBestScore.toLocaleString('en-US');
+    });
+  }
+  const announceRecord = recordNow && arcadeBestLoaded && !arcadeRecordCelebrated;
+  arcadeRecordCelebrated ||= announceRecord;
+  const reward = `+${points.toLocaleString('en-US')} · ${combo}× ${label}`;
+  impactScoreToast.textContent = announceRecord ? `NEW BEST · ${reward}` : reward;
+  impactScoreToast.hidden = false;
+  impactScoreToast.dataset.active = 'true';
+  window.clearTimeout(impactScoreToastTimer);
+  impactScoreToastTimer = window.setTimeout(() => {
+    impactScoreToast.dataset.active = 'false';
+    impactScoreToast.hidden = true;
+  }, 1_500);
+  vehicleAudio.playArcadeReward(combo);
 }
 
 function respawnPlayer(): void {
@@ -367,10 +423,11 @@ window.addEventListener('keydown', (event) => {
 function toggleCameraMode(): void {
   const mode = runtime?.toggleCameraMode();
   if (!mode) return;
-  const hood = mode === 'hood';
-  cameraButton.textContent = hood ? 'Chase view' : 'Hood view';
-  cameraButton.setAttribute('aria-pressed', String(hood));
-  cameraButton.setAttribute('aria-label', `Switch to ${hood ? 'chase' : 'hood'} camera`);
+  const nextMode = mode === 'map' ? 'chase' : mode === 'chase' ? 'hood' : 'map';
+  const label = `${nextMode[0]?.toUpperCase()}${nextMode.slice(1)} view`;
+  cameraButton.textContent = label;
+  cameraButton.removeAttribute('aria-pressed');
+  cameraButton.setAttribute('aria-label', `Switch to ${nextMode} camera`);
 }
 
 chatToggle.addEventListener('click', () => {
@@ -705,6 +762,16 @@ async function initializeWorld(): Promise<void> {
       wantedSystem.registerCollision(impactMetersPerSecond);
       vehicleAudio.playImpact(impactMetersPerSecond);
     });
+    runtime.setPedestrianImpactHandler((event) => {
+      recordArcadeReward(event.totalScore, event.points, event.combo, 'COMBO');
+      multiplayer?.sendImpactReport(
+        'pedestrian',
+        Math.min(100, Math.max(25, Math.round(event.speedMetersPerSecond * 3.5))),
+      );
+    });
+    runtime.setDriftScoreHandler((event) => {
+      recordArcadeReward(event.totalScore, event.points, event.combo, 'DRIFT');
+    });
     if (currentProfile?.activeMission) renderActiveMission();
     statusMessage = 'Physics ready — streaming nearby streets';
     connectMultiplayer();
@@ -775,6 +842,7 @@ function frame(now: number): void {
     nextChunkUpdateAt = now + CHUNK_UPDATE_INTERVAL_MS;
   }
 
+  runtime?.setBrakeInput(frameInput.brake);
   runtime?.setWorldSnapshot(ambientWorldStore.sample(now));
   runtime?.render(current, elapsedSeconds, delta, remotePlayerStore.sample(now));
   renderHud(hudElements, {

@@ -26,11 +26,13 @@ Controls:
 - **A / ←** steer left
 - **D / →** steer right
 - **Space** handbrake
-- **C** toggle chase / hood camera
+- **C** cycle 3D map / chase / hood camera views
 - **F3** show/hide FPS, draw-call, triangle, and chunk counters
 - **Sound** starts after the first click/tap or key press; use the speed-card volume slider and **Mute** button.
 - Click **Menu** for missions, garage, scores, and settings.
 - On touchscreens, use the on-screen joystick and camera button.
+
+Drifting at speed and high-speed pedestrian impacts earn arcade points and short combo bonuses. The run score resets when you restart or change location; your personal best is stored locally in IndexedDB, separate from mission credits and leaderboards. Pedestrians briefly stumble and fade rather than showing graphic effects; impacts also raise the wanted system.
 
 ## Multiplayer
 

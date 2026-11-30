@@ -55,6 +55,8 @@ export interface VehicleHandlingExtras {
   handbrakeGripFactor: number;
   /** Fraction of engine force on the front axle (0 = rear-wheel drive). */
   driveSplitFront: number;
+  /** Front share of service-brake force (higher keeps rear wheels stable). */
+  brakeBiasFront: number;
   /** Suspension rest length in meters. */
   suspensionRestLengthMeters: number;
   /** Maximum suspension travel before and after rest, in meters. */
@@ -94,6 +96,7 @@ export const DEFAULT_HANDLING_EXTRAS: Required<VehicleHandlingExtras> = {
   rollingResistance: 9,
   handbrakeGripFactor: 0.5,
   driveSplitFront: 0.3,
+  brakeBiasFront: 0.62,
   suspensionRestLengthMeters: 0.32,
   suspensionTravelMeters: 0.24,
   suspensionCompressionDamping: 3.5,
@@ -283,6 +286,12 @@ function parseVehicleDefinition(entry: unknown): VehicleDefinition {
         0,
         1,
         DEFAULT_HANDLING_EXTRAS.driveSplitFront,
+      ),
+      brakeBiasFront: optionalNumberField(
+        entry.handling.brakeBiasFront,
+        0.5,
+        0.85,
+        DEFAULT_HANDLING_EXTRAS.brakeBiasFront,
       ),
       suspensionRestLengthMeters: optionalNumberField(
         entry.handling.suspensionRestLengthMeters,

@@ -7,6 +7,7 @@ import {
   CHUNK_SURFACE_MATERIALS,
   engineSmokeIntensity,
   planSmokeEmission,
+  pointInsideMesh,
   type ChunkSurfaceKey,
 } from './world-renderer';
 import type { MeshStandardMaterial } from 'three';
@@ -44,20 +45,32 @@ describe('chunk surface material mapping', () => {
   it('assigns dark asphalt to road geometry, never a green material', () => {
     const road = materialFor('roads');
     expect(road.color.getHexString()).toBe('30363a');
+    expect(road.map).not.toBeNull();
     // Asphalt reads as a dark neutral surface: low luminance, no dominant hue.
     expect(Math.max(road.color.r, road.color.g, road.color.b)).toBeLessThan(0.25);
     expect(Math.abs(road.color.g - road.color.r)).toBeLessThan(0.05);
   });
 
-  it('assigns green grass materials to ground and green-space geometry', () => {
-    for (const surface of ['ground', 'greens'] as const) {
-      const material = materialFor(surface);
-      // Grass reads green: the green channel must dominate red and blue.
-      expect(material.color.g).toBeGreaterThan(material.color.r);
-      expect(material.color.g).toBeGreaterThan(material.color.b);
-      // And it must be clearly brighter than the asphalt so roads stand out.
-      const road = materialFor('roads');
-      expect(material.color.g).toBeGreaterThan(road.color.g * 1.5);
+  it('adds facade texture and night-window emissive mapping to buildings', () => {
+    const building = materialFor('buildings');
+    expect(building.map).not.toBeNull();
+    expect(building.emissiveMap).not.toBeNull();
+    expect(building.emissiveIntensity).toBe(0);
+  });
+
+  it('filters park trees out of road triangles', () => {
+    const road = {
+      positions: new Float32Array([0, 0, 0, 10, 0, 0, 0, 0, 10]),
+      normals: new Float32Array(9),
+      indices: new Uint32Array([0, 1, 2]),
+    };
+    expect(pointInsideMesh(2, 2, road)).toBe(true);
+    expect(pointInsideMesh(8, 8, road)).toBe(false);
+  });
+
+  it('textures terrain, parks, and water', () => {
+    for (const surface of ['ground', 'greens', 'waters'] as const) {
+      expect(materialFor(surface).map).not.toBeNull();
     }
   });
 

@@ -29,9 +29,11 @@ worker.onmessage = ({ data }) => {
       geometry.ground.positions.buffer,
       geometry.ground.normals.buffer,
       geometry.ground.indices.buffer,
+      ...(geometry.ground.uvs ? [geometry.ground.uvs.buffer] : []),
       geometry.roads.positions.buffer,
       geometry.roads.normals.buffer,
       geometry.roads.indices.buffer,
+      ...(geometry.roads.uvs ? [geometry.roads.uvs.buffer] : []),
       geometry.markings.positions.buffer,
       geometry.markings.normals.buffer,
       geometry.markings.indices.buffer,
@@ -48,9 +50,11 @@ worker.onmessage = ({ data }) => {
       geometry.greens.positions.buffer,
       geometry.greens.normals.buffer,
       geometry.greens.indices.buffer,
+      ...(geometry.greens.uvs ? [geometry.greens.uvs.buffer] : []),
       geometry.waters.positions.buffer,
       geometry.waters.normals.buffer,
       geometry.waters.indices.buffer,
+      ...(geometry.waters.uvs ? [geometry.waters.uvs.buffer] : []),
     ] as Transferable[];
     worker.postMessage({ requestId: data.requestId, geometry }, transfer);
   } catch (error) {

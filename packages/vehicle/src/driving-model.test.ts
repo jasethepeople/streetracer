@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { getVehicleDefinition } from './catalog';
 import {
   advanceSteeringAngle,
+  brakeImpulseDistribution,
   computeDriveForces,
+  handbrakeSteeringScale,
   LAUNCH_BOOST,
   rearGripMultiplier,
   resistiveForce,
@@ -12,6 +14,29 @@ import {
 import { createVehicleState, stepVehicle } from './physics';
 
 const DT = 1 / 60;
+
+describe('service-brake bias', () => {
+  it('keeps total braking impulse constant while assigning the requested front bias', () => {
+    const distribution = brakeImpulseDistribution(2_000, 0.1, 0.65, 2, 2);
+    expect(distribution.frontPerWheel * 2).toBeCloseTo(130, 8);
+    expect(distribution.rearPerWheel * 2).toBeCloseTo(70, 8);
+    expect(distribution.frontPerWheel * 2 + distribution.rearPerWheel * 2).toBeCloseTo(200, 8);
+  });
+
+  it('shares a bike brake bias across its single front and rear wheel', () => {
+    const distribution = brakeImpulseDistribution(1_000, 0.1, 0.64, 1, 1);
+    expect(distribution.frontPerWheel).toBeCloseTo(64, 8);
+    expect(distribution.rearPerWheel).toBeCloseTo(36, 8);
+  });
+});
+
+describe('handbrake steering assist', () => {
+  it('softens steering in proportion to handbrake input without removing control', () => {
+    expect(handbrakeSteeringScale(0)).toBe(1);
+    expect(handbrakeSteeringScale(0.5)).toBe(0.75);
+    expect(handbrakeSteeringScale(1)).toBe(0.5);
+  });
+});
 
 describe('driving model building blocks', () => {
   it('gives full steering lock at low speed and progressively less at high speed', () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createVehicleState, stepVehicle } from './physics';
-import { getVehicleDefinition } from './catalog';import { LAUNCH_BOOST } from './driving-model';
+import { getVehicleDefinition } from './catalog';
+import { HANDBRAKE_DECEL_MPS2, LAUNCH_BOOST } from './driving-model';
 
 const sedanHandling = getVehicleDefinition('sedan').handling;
 const launchScale = sedanHandling.launchBoostScale ?? 1;
@@ -23,11 +24,8 @@ describe('deterministic vehicle stepper', () => {
       stepVehicle({ ...createVehicleState(), speedMetersPerSecond: 0 }, throttle, 1 / 60)
         .speedMetersPerSecond - 0;
     const nearTop =
-      stepVehicle(
-        { ...createVehicleState(), speedMetersPerSecond: nearTopSpeed },
-        throttle,
-        1 / 60,
-      ).speedMetersPerSecond - nearTopSpeed;
+      stepVehicle({ ...createVehicleState(), speedMetersPerSecond: nearTopSpeed }, throttle, 1 / 60)
+        .speedMetersPerSecond - nearTopSpeed;
     expect(offTheLine).toBeGreaterThan(0.05);
     expect(nearTop).toBeLessThan(offTheLine * 0.2);
   });
@@ -43,8 +41,7 @@ describe('deterministic vehicle stepper', () => {
     // rate at 10 m/s by more than the grip cap allows, and the lateral
     // acceleration stays bounded.
     const lateralAccel30 = fastRate * 30;
-    const gripLimit =
-      getVehicleDefinition('sedan').handling.grip * 9.0;
+    const gripLimit = getVehicleDefinition('sedan').handling.grip * 9.0;
     expect(lateralAccel30).toBeLessThanOrEqual(gripLimit + 1e-6);
     expect(Math.abs(slowRate)).toBeGreaterThan(0);
   });
@@ -52,7 +49,7 @@ describe('deterministic vehicle stepper', () => {
   it('caps unusually large frame deltas', () => {
     const next = stepVehicle(createVehicleState(), { ...throttle, steer: 1 }, 1);
     expect(next.speedMetersPerSecond).toBeCloseTo(
-      ((sedanHandling.engineForce / sedanHandling.massKg) * 0.05) * (1 + LAUNCH_BOOST * launchScale),
+      (sedanHandling.engineForce / sedanHandling.massKg) * 0.05 * (1 + LAUNCH_BOOST * launchScale),
       3,
     );
   });
@@ -72,7 +69,7 @@ describe('deterministic vehicle stepper', () => {
     const next = stepVehicle(moving, { ...neutral, handbrake: 1 }, 0.05);
     // Handbrake deceleration + coast engine braking + rolling resistance.
     const coastBrake = (7200 * 0.03) / 1360;
-    const expected = 5 - (6 + coastBrake + (0.45 * 25 + 10 * 5) / 1360) * 0.05;
+    const expected = 5 - (HANDBRAKE_DECEL_MPS2 + coastBrake + (0.45 * 25 + 10 * 5) / 1360) * 0.05;
     expect(next.speedMetersPerSecond).toBeCloseTo(expected, 2);
     expect(next.speedMetersPerSecond).toBeGreaterThan(0);
   });

@@ -25,6 +25,7 @@ const DATABASE_VERSION = 1;
 const STORE_NAME = 'save';
 const SETTINGS_KEY = 'settings';
 const PROFILE_KEY = 'profile';
+const ARCADE_BEST_SCORE_KEY = 'arcade-best-score';
 
 export class ProgressStore {
   private readonly memory = new Map<string, unknown>();
@@ -43,6 +44,20 @@ export class ProgressStore {
     const clean = parseSettings(settings);
     await this.put(SETTINGS_KEY, clean);
     return clean;
+  }
+
+  async loadArcadeBestScore(): Promise<number> {
+    const value = await this.get(ARCADE_BEST_SCORE_KEY);
+    return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
+  }
+
+  async saveArcadeBestScore(score: number): Promise<number> {
+    const candidate = Number.isFinite(score) ? Math.max(0, Math.floor(score)) : 0;
+    const cached = this.memory.get(ARCADE_BEST_SCORE_KEY);
+    const current = typeof cached === 'number' ? cached : await this.loadArcadeBestScore();
+    const best = Math.max(current, candidate);
+    await this.put(ARCADE_BEST_SCORE_KEY, best);
+    return best;
   }
 
   async saveProfile(profile: PlayerProfile): Promise<void> {
