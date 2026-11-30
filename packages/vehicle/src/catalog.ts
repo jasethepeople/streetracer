@@ -55,6 +55,8 @@ export interface VehicleHandlingExtras {
   handbrakeGripFactor: number;
   /** Fraction of engine force on the front axle (0 = rear-wheel drive). */
   driveSplitFront: number;
+  /** Front share of service-brake force (higher keeps rear wheels stable). */
+  brakeBiasFront: number;
   /** Suspension rest length in meters. */
   suspensionRestLengthMeters: number;
   /** Maximum suspension travel before and after rest, in meters. */
@@ -69,6 +71,8 @@ export interface VehicleHandlingExtras {
   centerOfMassDropMeters: number;
   /** Downforce, in newtons per (m/s)^2 of forward speed (0 disables). */
   downforcePerSpeedSquared: number;
+  /** Multiplier on the launch boost (0 disables; bikes wheelie with boost). */
+  launchBoostScale: number;
 }
 
 export interface VehicleModManifest {
@@ -92,6 +96,7 @@ export const DEFAULT_HANDLING_EXTRAS: Required<VehicleHandlingExtras> = {
   rollingResistance: 9,
   handbrakeGripFactor: 0.5,
   driveSplitFront: 0.3,
+  brakeBiasFront: 0.62,
   suspensionRestLengthMeters: 0.32,
   suspensionTravelMeters: 0.24,
   suspensionCompressionDamping: 3.5,
@@ -99,6 +104,7 @@ export const DEFAULT_HANDLING_EXTRAS: Required<VehicleHandlingExtras> = {
   angularDamping: 1.1,
   centerOfMassDropMeters: 0.16,
   downforcePerSpeedSquared: 3,
+  launchBoostScale: 1,
 };
 
 export const STARTING_VEHICLE_ID = 'sedan';
@@ -281,6 +287,12 @@ function parseVehicleDefinition(entry: unknown): VehicleDefinition {
         1,
         DEFAULT_HANDLING_EXTRAS.driveSplitFront,
       ),
+      brakeBiasFront: optionalNumberField(
+        entry.handling.brakeBiasFront,
+        0.5,
+        0.85,
+        DEFAULT_HANDLING_EXTRAS.brakeBiasFront,
+      ),
       suspensionRestLengthMeters: optionalNumberField(
         entry.handling.suspensionRestLengthMeters,
         0.1,
@@ -292,6 +304,12 @@ function parseVehicleDefinition(entry: unknown): VehicleDefinition {
         0.05,
         1,
         DEFAULT_HANDLING_EXTRAS.suspensionTravelMeters,
+      ),
+      launchBoostScale: optionalNumberField(
+        entry.handling.launchBoostScale,
+        0,
+        3,
+        DEFAULT_HANDLING_EXTRAS.launchBoostScale,
       ),
       suspensionCompressionDamping: optionalNumberField(
         entry.handling.suspensionCompressionDamping,

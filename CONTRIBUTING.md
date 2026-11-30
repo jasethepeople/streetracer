@@ -1,6 +1,7 @@
 # Contributing
 
-Thanks for helping make OpenStreetRacer an open, playable map game on real OpenStreetMap data. Keep contributions small, readable, and scoped. The core loop is live: 3D driving, traffic, missions, an economy, multiplayer, community races, and mods.
+Thanks for helping make **Mystreets** — the open platform for real-world driving games built on OpenStreetMap — and **StreetRacer**, its first reference game/distro. Keep contributions small, readable, and scoped. The core loop is live: 3D driving, traffic, missions, an economy, multiplayer, community races, and mods.
+
 
 ## Development
 
@@ -24,32 +25,40 @@ Add tests for coordinate conversions and road constraints in `packages/world`, f
 
 Pull requests run CI and, for same-repository branches, receive a GitHub Pages preview comment. The project is licensed under AGPL-3.0-or-later; contributions are submitted under that license.
 
-## Roadmap
+## Developer Certificate of Origin (DCO)
 
-The roadmap lives in [BUILD_PLAN.md](BUILD_PLAN.md) and is updated as phases land. Good first contributions right now:
+Every commit must be signed off. This certifies that you wrote the change or have the right to submit it under the project license — the same lightweight process the Linux kernel uses:
 
-1. **Mods** — vehicles and missions are folder-based data plus small sandboxed scripts; read `docs/MODDING.md` and ship something fun.
-2. **Translations** — the driver menu is a two-language string table today; see below for how to add one.
-3. **Vehicle visuals** — community-contributed 3D vehicle models (CC0/CC-BY only) and performance upgrades are explicitly wanted.
-4. **Persistence hardening** — player profiles and community races use a single-process JSON store; a transactional shared database (Postgres/PostGIS-ready schema) is the next infra step.
-5. **Real-device verification** — confirm 60 FPS chunk streaming on a physical mid-range phone; our browser can only test software rendering.
-
-## Translations
-
-In-game text lives in one place: the `words` table in `apps/web/src/game-menu.ts`'s `GameMenu.t()`. Each entry is a `[English, Spanish]` pair:
-
-```ts
-coursePoint: ['Checkpoint', 'Control'],
+```sh
+git commit -s -m "Your commit message"
 ```
 
-To add a language (for example French):
+That adds a `Signed-off-by: Name <email>` trailer to the commit message. CI verifies every PR commit carries it; unsigned commits block the merge until rebased with `git commit -s --amend` (or an interactive rebase). Do **not** use a corporate email you lack permission to contribute under.
+A GitHub Actions check (`.github/workflows/dco.yml`) verifies every commit in each PR using the standard DCO action; unsigned commits fail CI. Amending someone's commit? Re-sign-off with `git commit --amend -s`. Use your real name and a reachable email — no anonymous sign-offs.
 
-1. Change the pair type to `[string, string, string]` and add a third entry to every key.
-2. Extend `GameSettings.language` in `apps/web/src/progress-store.ts` (values are validated, so add `'fr'` there) and the language selector in the Settings tab.
-3. Map the language code to an index in `t()` (`fr -> 2`) and set `root.lang` accordingly.
-4. Keep game logic free of display strings — the server sends no UI text, so translation never changes the protocol.
+The project uses a **DCO, not a CLA**: you keep copyright, and there is no contributor license agreement to sign today. A CLA may be introduced later for large commercial partners only; that decision goes through the governance process in [GOVERNANCE.md](GOVERNANCE.md).
 
-CC0/CC-BY only for any contributed assets; never use names or art from commercial games.
+
+
+## Good first issues by audience
+
+- **Coders** — add a third language to the string table, extend the mission generator in `packages/game`, or harden the community-race store. Look for tests named in `apps/server/tests` and match their style.
+- **Artists / digital artists** — CC0/CC-BY vehicle models, building facades, road-surface textures, and UI icons. Submit under `assets/` (or as a mod folder) with a `docs/CREDITS.md` entry; no game-branded or scraped imagery.
+- **Legal/docs contributors** — sharpen `TRADEMARKS.md`, `GOVERNANCE.md`, and `docs/legal/LICENSING.md`, translate docs, or expand the modding guide. Flag anything that reads like legal advice and needs counsel review.
+- **Data wranglers** — build and validate City Packs (see above), document extract recipes, or improve `packages/world` import performance.
+
+
+## Adding your city (City Packs)
+
+A Mystreets City Pack turns any OSM-mapped place into shareable, loadable world content on the `.roadpack` format:
+
+1. **Pick a boundary.** Choose a bbox or admin polygon for your area — start small (a neighborhood runs fine; a full metro may need tile trimming).
+2. **Build the pack.** Use the world pipeline in `packages/world` to turn OSM vector-tile data for that area into a `.roadpack` (road graph, buildings, elevation, chunks) — see `docs/MODDING.md` and the `.roadpack` notes in `docs/PROTOCOL.md`.
+3. **Validate offline.** The server validates road constraints and coordinates the same way for packs as for live tile data — run the local server and drive your city before submitting.
+4. **Ship it.** City Packs are ODbL-derived data: submit a PR adding the pack under `city-packs/<city>/` with a README noting the OSM extract date and attribution, or publish the pack from your own fork/server.
+5. **Name it honestly.** A pack is "a Mystreets City Pack for <city>"; follow `TRADEMARKS.md` for attribution wording.
+
+Checklist per pack: valid `.roadpack` header, OSM extract timestamp, ODbL attribution preserved, no proprietary imagery, `pnpm test` green with the pack loaded.
 
 ## Architecture in one paragraph
 

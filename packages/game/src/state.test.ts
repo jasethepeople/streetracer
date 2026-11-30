@@ -8,6 +8,10 @@ import {
   updateRoadLines,
 } from './state';
 import { localMetersToLonLat } from '@openstreet-racer/world';
+import { LAUNCH_BOOST } from '@openstreet-racer/vehicle';import { getVehicleDefinition } from '@openstreet-racer/vehicle';
+
+const sedanHandling = getVehicleDefinition('sedan').handling;
+const launchScale = sedanHandling.launchBoostScale ?? 1;
 
 const origin = { longitude: -104.99, latitude: 39.74 };
 const throttleInput = { steer: 0, throttle: 1, brake: 0, handbrake: 0 };
@@ -24,8 +28,14 @@ describe('plain game state and fixed-step simulation', () => {
     const after = readGameState();
     expect(after).not.toBe(before);
     expect(before.cars[0].speedMetersPerSecond).toBe(0);
-    expect(after.cars[0].speedMetersPerSecond).toBeCloseTo(0.088, 2);
-    expect(after.cars[0].velocity.y).toBeCloseTo(0.088, 2);
+    expect(after.cars[0].speedMetersPerSecond).toBeCloseTo(
+      ((sedanHandling.engineForce / sedanHandling.massKg) * (1 / 60)) * (1 + LAUNCH_BOOST * launchScale),
+      3,
+    );
+    expect(after.cars[0].velocity.y).toBeCloseTo(
+      ((sedanHandling.engineForce / sedanHandling.massKg) * (1 / 60)) * (1 + LAUNCH_BOOST * launchScale),
+      3,
+    );
     expect(after.cars[0].position.y).toBeGreaterThan(0);
   });
 

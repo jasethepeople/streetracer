@@ -46,7 +46,7 @@ describe('chunk geometry', () => {
     const road: WorldFeature = {
       id: 'road-1',
       layer: 'transportation',
-      properties: { class: 'residential', lanes: 2 },
+      properties: { class: 'residential', lanes: 2, name: 'Test Avenue' },
       geometry: {
         type: 'LineString',
         coordinates: [
@@ -67,6 +67,14 @@ describe('chunk geometry', () => {
     expect(geometry.roads.indices.length).toBeGreaterThan(0);
     expect(geometry.markings.indices.length).toBeGreaterThan(0);
     expect(geometry.buildings.indices.length).toBeGreaterThan(0);
+    expect(geometry.roads.uvs).toHaveLength((geometry.roads.positions.length / 3) * 2);
+    expect(geometry.roadLabels).toHaveLength(1);
+    expect(geometry.roadLabels[0]?.text).toBe('Test Avenue');
+
+    expect(geometry.buildings.uvs).toHaveLength((geometry.buildings.positions.length / 3) * 2);
+    for (const surface of [geometry.ground, geometry.greens, geometry.waters]) {
+      expect(surface.uvs).toHaveLength((surface.positions.length / 3) * 2);
+    }
     expect(Math.max(...geometry.buildings.positions.filter((_, index) => index % 3 === 1))).toBe(
       9.5,
     );

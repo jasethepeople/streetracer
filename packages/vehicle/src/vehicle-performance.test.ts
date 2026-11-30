@@ -38,12 +38,13 @@ async function measurePerformance(vehicleId: string): Promise<Performance> {
  * the full before/after table). Bands are deliberately wider than the
  * benchmark's single-run numbers to stay robust across machines.
  */
-const EXPECTED: Record<string, { zeroTo60Max: number; topSpeedMin: number; topSpeedMax: number }> = {
-  sedan: { zeroTo60Max: 8, topSpeedMin: 42, topSpeedMax: 50 },
-  truck: { zeroTo60Max: 18, topSpeedMin: 26, topSpeedMax: 33 },
-  'sports-car': { zeroTo60Max: 5.5, topSpeedMin: 54, topSpeedMax: 63 },
-  motorbike: { zeroTo60Max: 4, topSpeedMin: 43, topSpeedMax: 52 },
-};
+const EXPECTED: Record<string, { zeroTo60Max: number; topSpeedMin: number; topSpeedMax: number }> =
+  {
+    sedan: { zeroTo60Max: 5.5, topSpeedMin: 48, topSpeedMax: 54 },
+    truck: { zeroTo60Max: 10, topSpeedMin: 31, topSpeedMax: 36 },
+    'sports-car': { zeroTo60Max: 4, topSpeedMin: 62, topSpeedMax: 67 },
+    motorbike: { zeroTo60Max: 4, topSpeedMin: 50, topSpeedMax: 56 },
+  };
 
 describe('vehicle performance and feel (raycast simulation)', () => {
   it('reaches 60 mph inside each vehicle band, ordered sports < bike < sedan < truck', async () => {
@@ -80,7 +81,8 @@ describe('vehicle performance and feel (raycast simulation)', () => {
       let pose = vehicle.snapshot();
       const cruise = (speed: number) =>
         speed < 19.7 ? THROTTLE : speed > 20.3 ? { ...NEUTRAL, brake: 0.4 } : NEUTRAL;
-      for (let step = 0; step < 2400; step += 1) pose = vehicle.step(cruise(pose.speedMetersPerSecond), DT);
+      for (let step = 0; step < 2400; step += 1)
+        pose = vehicle.step(cruise(pose.speedMetersPerSecond), DT);
       expect(Math.abs(pose.speedMetersPerSecond - 20)).toBeLessThan(3);
       const rates: number[] = [];
       let previous = pose.headingRadians;
@@ -97,7 +99,7 @@ describe('vehicle performance and feel (raycast simulation)', () => {
       const target = steady * 0.9;
       const index = rates.findIndex((rate) => rate >= target);
       expect(index).toBeGreaterThanOrEqual(0);
-      expect(((index + 1) * DT * 1_000)).toBeLessThan(500);
+      expect((index + 1) * DT * 1_000).toBeLessThan(500);
     } finally {
       vehicle.dispose();
     }
@@ -139,18 +141,41 @@ describe('vehicle performance and feel (raycast simulation)', () => {
     }
   }, 60_000);
 
+  it('keeps enough momentum through a handbrake drift to stay controllable', async () => {
+    const vehicle = await RapierVehicle.create(origin.center, 'sedan');
+    try {
+      let pose = vehicle.snapshot();
+      for (let step = 0; step < 2_400; step += 1) {
+        const speed = pose.speedMetersPerSecond;
+        const input = speed < 19.7 ? THROTTLE : speed > 20.3 ? { ...NEUTRAL, brake: 0.4 } : NEUTRAL;
+        pose = vehicle.step(input, DT);
+      }
+      const entrySpeed = Math.abs(pose.speedMetersPerSecond);
+      for (let step = 0; step < 75; step += 1) {
+        pose = vehicle.step({ steer: 1, throttle: 0.5, brake: 0, handbrake: 1 }, DT);
+      }
+      expect(Math.abs(pose.speedMetersPerSecond)).toBeGreaterThan(entrySpeed * 0.62);
+    } finally {
+      vehicle.dispose();
+    }
+  }, 60_000);
+
   it('keeps every wheel in contact and suspension travel within limits while cruising', async () => {
     const vehicle = await RapierVehicle.create(origin.center, 'sedan');
     try {
       let pose = vehicle.snapshot();
       for (let step = 0; step < 600; step += 1) pose = vehicle.step(THROTTLE, DT);
-      const controller = (vehicle as unknown as { controller: {
-        numWheels: () => number;
-        wheelIsInContact: (wheel: number) => boolean;
-        wheelSuspensionLength: (wheel: number) => number | null;
-        wheelSuspensionRestLength: (wheel: number) => number | null;
-        wheelMaxSuspensionTravel: (wheel: number) => number | null;
-      } }).controller;
+      const controller = (
+        vehicle as unknown as {
+          controller: {
+            numWheels: () => number;
+            wheelIsInContact: (wheel: number) => boolean;
+            wheelSuspensionLength: (wheel: number) => number | null;
+            wheelSuspensionRestLength: (wheel: number) => number | null;
+            wheelMaxSuspensionTravel: (wheel: number) => number | null;
+          };
+        }
+      ).controller;
       let contactCount = 0;
       for (let wheel = 0; wheel < controller.numWheels(); wheel += 1) {
         if (controller.wheelIsInContact(wheel)) contactCount += 1;

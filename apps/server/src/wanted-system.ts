@@ -421,3 +421,87 @@ export function roadblockUnitsFromRoute(
     return unit;
   });
 }
+
+export const NEAR_MISS_MIN_HEAT = 0.08;
+export const NEAR_MISS_MAX_HEAT = 0.3;
+export const NEAR_MISS_MIN_CLOSING_MPS = 6;
+export const NEAR_MISS_MAX_CLOSING_MPS = 30;
+export const NEAR_MISS_RADIUS_METERS = 3;
+export const NEAR_MISS_MIN_PLAYER_SPEED_MPS = 8;
+export const POLICE_SIREN_RADIUS_METERS = 250;
+
+export type PursuitStatus = 'clear' | 'chase' | 'roadblock' | 'evading';
+
+export interface EscapeState {
+  escaped: boolean;
+  hiddenSeconds: number;
+  separatedSeconds: number;
+}
+
+export const ESCAPE_HIDDEN_SECONDS = 8;
+export const ESCAPE_SEPARATED_METERS = 350;
+export const ESCAPE_SEPARATED_SECONDS = 3;
+
+export interface EscapeUpdateInput {
+  visible: boolean;
+  nearestUnitMeters: number;
+  elapsedSeconds: number;
+}
+
+export function createEscapeState(): EscapeState {
+  return { escaped: false, hiddenSeconds: 0, separatedSeconds: 0 };
+}
+
+export function updateEscape(state: EscapeState, input: EscapeUpdateInput): EscapeState {
+  const elapsed = Number.isFinite(input.elapsedSeconds) ? Math.max(0, input.elapsedSeconds) : 0;
+  if (input.visible) {
+    return { escaped: false, hiddenSeconds: 0, separatedSeconds: 0 };
+  }
+  const distance = Number.isFinite(input.nearestUnitMeters)
+    ? input.nearestUnitMeters
+    : Number.POSITIVE_INFINITY;
+  const hiddenSeconds = state.hiddenSeconds + elapsed;
+  const separatedSeconds = distance > ESCAPE_SEPARATED_METERS ? state.separatedSeconds + elapsed : state.separatedSeconds;
+  const escaped =
+    state.escaped || hiddenSeconds >= ESCAPE_HIDDEN_SECONDS || separatedSeconds >= ESCAPE_SEPARATED_SECONDS;
+  return { escaped, hiddenSeconds, separatedSeconds };
+}
+
+export function applyNearMiss(state: WantedState, closingSpeedMetersPerSecond: number): WantedState {
+  if (!Number.isFinite(closingSpeedMetersPerSecond)) return state;
+  if (closingSpeedMetersPerSecond < NEAR_MISS_MIN_CLOSING_MPS) return state;
+  const t = Math.min(
+    1,
+    (closingSpeedMetersPerSecond - NEAR_MISS_MIN_CLOSING_MPS) /
+      (NEAR_MISS_MAX_CLOSING_MPS - NEAR_MISS_MIN_CLOSING_MPS),
+  );
+  return addWantedHeat(state, NEAR_MISS_MIN_HEAT + t * (NEAR_MISS_MAX_HEAT - NEAR_MISS_MIN_HEAT));
+}
+
+export function shouldDeployRoadblock(level: number): boolean {
+  return Number.isFinite(level) && level >= ROADBLOCK_MIN_LEVEL;
+}
+
+export function pursuitStatus(
+  level: number,
+  units: readonly PursuitPoliceUnit[],
+  playerVisible: boolean,
+): PursuitStatus {
+  if (!(level > 0)) return 'clear';
+  const active = units.filter((unit) => unit.mode !== 'disabled');
+  if (active.some((unit) => unit.mode === 'roadblock')) return 'roadblock';
+  if (playerVisible && active.length > 0) return 'chase';
+  return 'evading';
+}
+
+export function policeSirenAudible(
+  playerPosition: Readonly<LonLat>,
+  units: readonly PursuitPoliceUnit[],
+  radiusMeters = POLICE_SIREN_RADIUS_METERS,
+): boolean {
+  return units.some(
+    (unit) =>
+      unit.mode !== 'disabled' &&
+      haversineMeters(playerPosition, unit.position) <= radiusMeters,
+  );
+}

@@ -35,6 +35,14 @@ describe('local progress store', () => {
     expect(await store.loadProfile()).toEqual(profile);
   });
 
+  it('keeps an arcade personal best across runs and never lowers it', async () => {
+    const store = new ProgressStore(undefined, 'openstreet-racer-best-score-test');
+    expect(await store.loadArcadeBestScore()).toBe(0);
+    await store.saveArcadeBestScore(1850.9);
+    await store.saveArcadeBestScore(1200);
+    expect(await store.loadArcadeBestScore()).toBe(1850);
+  });
+
   it('bounds invalid settings and falls back to safe defaults', async () => {
     const store = new ProgressStore(undefined, 'openstreet-racer-invalid-settings-test');
     const settings = await store.saveSettings({
@@ -50,5 +58,37 @@ describe('local progress store', () => {
       audioVolume: 1,
       language: 'en',
     });
+  });
+});
+
+describe('arcade records persistence', () => {
+  it('merges records by keeping each maximum and rejects bad input', async () => {
+    const store = new ProgressStore();
+    expect(await store.loadArcadeRecords()).toEqual({
+      topSpeedMetersPerSecond: 0,
+      longestDriftSeconds: 0,
+      biggestAirSeconds: 0,
+    });
+    await store.saveArcadeRecords({
+      topSpeedMetersPerSecond: 40,
+      longestDriftSeconds: 3.2,
+      biggestAirSeconds: 0.9,
+    });
+    const merged = await store.saveArcadeRecords({
+      topSpeedMetersPerSecond: 35,
+      longestDriftSeconds: 5.4,
+      biggestAirSeconds: 0.4,
+    });
+    expect(merged).toEqual({
+      topSpeedMetersPerSecond: 40,
+      longestDriftSeconds: 5.4,
+      biggestAirSeconds: 0.9,
+    });
+    await store.saveArcadeRecords({
+      topSpeedMetersPerSecond: Number.NaN,
+      longestDriftSeconds: -2,
+      biggestAirSeconds: Number.POSITIVE_INFINITY,
+    });
+    expect(await store.loadArcadeRecords()).toEqual(merged);
   });
 });

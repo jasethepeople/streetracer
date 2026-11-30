@@ -39,6 +39,12 @@ export interface ChunkMeshData {
   readonly uvs?: Float32Array;
 }
 
+export interface RoadLabel {
+  readonly text: string;
+  readonly x: number;
+  readonly z: number;
+}
+
 export interface ChunkGeometry {
   readonly ground: ChunkMeshData;
   readonly roads: ChunkMeshData;
@@ -47,6 +53,7 @@ export interface ChunkGeometry {
   readonly buildings: ChunkMeshData;
   readonly greens: ChunkMeshData;
   readonly waters: ChunkMeshData;
+  readonly roadLabels: readonly RoadLabel[];
   readonly triangles: number;
 }
 
@@ -83,6 +90,7 @@ export function createChunkGeometry(
   let buildingTriangles = 0;
   let sidewalkTriangles = 0;
   const half = cell.halfSizeMeters;
+  const groundTextureSpan = Math.max(1, Math.round((half * 2) / 48));
   const groundBase = addQuad(
     meshes.ground,
     [-half, -half],
@@ -90,17 +98,35 @@ export function createChunkGeometry(
     [half, half],
     [half, -half],
     -0.12,
+    undefined,
+    [
+      [0, 0],
+      [0, groundTextureSpan],
+      [groundTextureSpan, groundTextureSpan],
+      [groundTextureSpan, 0],
+    ],
   );
   const polygonFeatures = features.filter((feature) => isPolygonGeometry(feature.geometry));
   const roadFeatures = features.filter((feature) => feature.layer === 'transportation');
+  const roadLabels: RoadLabel[] = [];
+  const seenRoadLabels = new Set<string>();
 
   for (const feature of roadFeatures) {
+    if (roadLabels.length < 3) {
+      const label = roadLabelFor(feature, cell.center, half);
+      const key = label?.text.toLocaleLowerCase('en-US');
+      if (label && key && !seenRoadLabels.has(key)) {
+        roadLabels.push(label);
+        seenRoadLabels.add(key);
+      }
+    }
     if (roadTriangles >= roadBudget) break;
     const width = roadWidthMeters(feature.properties);
     const roadClass = stringValue(feature.properties.class ?? feature.properties.subclass);
     const markRoad = shouldMarkRoad(roadClass, feature.properties);
     for (const line of lineParts(feature.geometry)) {
       const points = localPoints(line, cell.center, half);
+      let lineDistance = 0;
       for (
         let index = 0;
         index + 1 < points.length && roadTriangles + 2 <= roadBudget;
@@ -114,6 +140,9 @@ export function createChunkGeometry(
         if (length < 0.15) continue;
         const offsetX = (-dz / length) * width * 0.5;
         const offsetZ = (dx / length) * width * 0.5;
+        const u0 = lineDistance / 4;
+        const u1 = (lineDistance + length) / 4;
+        const v = width / 4;
         roadTriangles += addQuad(
           meshes.roads,
           [first[0] + offsetX, first[1] + offsetZ],
@@ -121,7 +150,15 @@ export function createChunkGeometry(
           [second[0] - offsetX, second[1] - offsetZ],
           [second[0] + offsetX, second[1] + offsetZ],
           -0.025,
+          undefined,
+          [
+            [u0, 0],
+            [u0, v],
+            [u1, v],
+            [u1, 0],
+          ],
         );
+        lineDistance += length;
       }
       if (!markRoad) continue;
       if (markingTriangles + 2 <= markingBudget) {
@@ -168,13 +205,24 @@ export function createChunkGeometry(
       const minHeight = buildingMinHeight(feature.properties, height);
       const wall = buildingColor(feature.id, height);
       const roof = scaleColor(wall, 0.52);
+      const windowUOffset = buildingWindowOffset(feature.id);
       for (const polygon of polygons) {
         if (buildingTriangles >= buildingBudget) break;
         const positionsBefore = meshes.buildings.positions.length;
         const indicesBefore = meshes.buildings.indices.length;
         const colorsBefore = meshes.buildings.colors.length;
         const uvsBefore = meshes.buildings.uvs.length;
-        const count = addExtrudedPolygon(meshes.buildings, polygon, cell.center, half, minHeight, height, wall, roof);
+        const count = addExtrudedPolygon(
+          meshes.buildings,
+          polygon,
+          cell.center,
+          half,
+          minHeight,
+          height,
+          wall,
+          roof,
+          windowUOffset,
+        );
         if (buildingTriangles + count > buildingBudget || triangles + count > limit) {
           meshes.buildings.positions.length = positionsBefore;
           meshes.buildings.indices.length = indicesBefore;
@@ -193,10 +241,12 @@ export function createChunkGeometry(
     for (const polygon of polygons) {
       const positionsBefore = target.positions.length;
       const indicesBefore = target.indices.length;
-      const count = addPolygonSurface(target, polygon, cell.center, half, height);
+      const uvsBefore = target.uvs.length;
+      const count = addPolygonSurface(target, polygon, cell.center, half, height, true);
       if (triangles + count > limit) {
         target.positions.length = positionsBefore;
         target.indices.length = indicesBefore;
+        target.uvs.length = uvsBefore;
         continue;
       }
       triangles += count;
@@ -230,13 +280,14 @@ export function createChunkGeometry(
   }
 
   return {
-    ground: finalize(meshes.ground, false),
-    roads: finalize(meshes.roads, false),
+    ground: finalize(meshes.ground, false, true),
+    roads: finalize(meshes.roads, false, true),
     markings: finalize(meshes.markings, true),
     sidewalks: finalize(meshes.sidewalks, true),
     buildings: finalize(meshes.buildings, true, true),
-    greens: finalize(meshes.greens, false),
-    waters: finalize(meshes.waters, false),
+    greens: finalize(meshes.greens, false, true),
+    waters: finalize(meshes.waters, false, true),
+    roadLabels,
     triangles,
   };
 }
@@ -426,7 +477,17 @@ function addDashedStrip(
         const endRatio = (offset + interval) / length;
         const start: [number, number] = [first[0] + dx * startRatio, first[1] + dz * startRatio];
         const end: [number, number] = [first[0] + dx * endRatio, first[1] + dz * endRatio];
-        triangles += addStripQuad(mesh, start, end, dx / length, dz / length, lateralOffset, halfWidth, height, color);
+        triangles += addStripQuad(
+          mesh,
+          start,
+          end,
+          dx / length,
+          dz / length,
+          lateralOffset,
+          halfWidth,
+          height,
+          color,
+        );
       }
       offset += Math.max(interval, 0.1);
     }
@@ -452,7 +513,17 @@ function addSolidStrip(
     const dz = second[1] - first[1];
     const length = Math.hypot(dx, dz);
     if (length < 0.15) continue;
-    triangles += addStripQuad(mesh, first, second, dx / length, dz / length, lateralOffset, halfWidth, height, color);
+    triangles += addStripQuad(
+      mesh,
+      first,
+      second,
+      dx / length,
+      dz / length,
+      lateralOffset,
+      halfWidth,
+      height,
+      color,
+    );
   }
   return triangles;
 }
@@ -498,6 +569,12 @@ const BUILDING_PALETTE: readonly RGB[] = [
   [0.54, 0.45, 0.38],
   [0.6, 0.63, 0.65],
 ];
+
+function buildingWindowOffset(id: string): number {
+  let hash = 2166136261;
+  for (const character of id) hash = Math.imul(hash ^ character.charCodeAt(0), 16777619);
+  return ((hash >>> 0) % 4) / 4;
+}
 
 function buildingColor(id: string, height: number): RGB {
   let hash = 2166136261;
@@ -597,12 +674,53 @@ function localPoints(
   return points;
 }
 
+function roadLabelFor(feature: WorldFeature, origin: LonLat, half: number): RoadLabel | null {
+  const value = feature.properties.name ?? feature.properties.ref;
+  const text = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
+  if (!text || text.length > 48) return null;
+  const roadClass = stringValue(feature.properties.class ?? feature.properties.subclass);
+  if (
+    !['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential'].includes(roadClass)
+  ) {
+    return null;
+  }
+
+  for (const line of lineParts(feature.geometry)) {
+    const points = localPoints(line, origin, half);
+    let totalLength = 0;
+    for (let index = 0; index + 1 < points.length; index += 1) {
+      const first = points[index];
+      const second = points[index + 1];
+      if (first && second) totalLength += Math.hypot(second[0] - first[0], second[1] - first[1]);
+    }
+    if (totalLength < 20) continue;
+
+    let remaining = totalLength / 2;
+    for (let index = 0; index + 1 < points.length; index += 1) {
+      const first = points[index];
+      const second = points[index + 1];
+      if (!first || !second) continue;
+      const dx = second[0] - first[0];
+      const dz = second[1] - first[1];
+      const segmentLength = Math.hypot(dx, dz);
+      if (segmentLength < 0.15) continue;
+      if (remaining <= segmentLength) {
+        const amount = remaining / segmentLength;
+        return { text, x: first[0] + dx * amount, z: first[1] + dz * amount };
+      }
+      remaining -= segmentLength;
+    }
+  }
+  return null;
+}
+
 function addPolygonSurface(
   mesh: MeshBuilder,
   rings: readonly (readonly WorldPosition[])[],
   origin: LonLat,
   half: number,
   height: number,
+  withUvs = false,
 ): number {
   if (!rings.length) return 0;
   const localRings = rings.map((ring) => localPoints(ring, origin, half));
@@ -617,7 +735,10 @@ function addPolygonSurface(
   if (triangles.length < 3) return 0;
   const vertexStart = mesh.positions.length / 3;
   for (const ring of localRings) {
-    for (const [x, z] of ring) mesh.positions.push(x, height, z);
+    for (const [x, z] of ring) {
+      mesh.positions.push(x, height, z);
+      if (withUvs) pushUv(mesh, x / 24, z / 24);
+    }
   }
   for (const triangle of triangles) mesh.indices.push(vertexStart + triangle);
   return triangles.length / 3;
@@ -632,6 +753,7 @@ function addExtrudedPolygon(
   height: number,
   wallColor: RGB,
   roofColor: RGB,
+  windowUOffset: number,
 ): number {
   const startPositions = mesh.positions.length;
   const startIndices = mesh.indices.length;
@@ -668,8 +790,8 @@ function addExtrudedPolygon(
       );
       mesh.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
       triangles += 2;
-      const u0 = runLength / WINDOW_TILE_METERS;
-      const u1 = (runLength + segmentLength) / WINDOW_TILE_METERS;
+      const u0 = runLength / WINDOW_TILE_METERS + windowUOffset;
+      const u1 = (runLength + segmentLength) / WINDOW_TILE_METERS + windowUOffset;
       const vBottom = minHeight / FLOOR_HEIGHT_METERS;
       const vTop = height / FLOOR_HEIGHT_METERS;
       pushColor(mesh, wallColor);
@@ -705,6 +827,7 @@ function addQuad(
   fourth: readonly [number, number],
   height: number,
   color?: RGB,
+  uvs?: readonly (readonly [number, number])[],
 ): number {
   const base = mesh.positions.length / 3;
   mesh.positions.push(
@@ -724,6 +847,9 @@ function addQuad(
   mesh.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
   if (color) {
     for (let vertex = 0; vertex < 4; vertex += 1) pushColor(mesh, color);
+  }
+  if (uvs) {
+    for (const [u, v] of uvs) pushUv(mesh, u, v);
   }
   return 2;
 }

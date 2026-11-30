@@ -160,7 +160,7 @@
 - [x] Busted and wrecked flow: 3 s of police contact while wanted busts you (fine capped at 15% of balance), 100% damage wrecks you (repair bill at 25 cents/damage); both respawn you and clear heat
 - [x] Heat missions: getaway, hot-delivery, and lay-low offers generated from wanted state, with hidden cooldown multipliers and hideout destinations
 - [x] Client mirror: wanted-stars HUD with flash/vignette, procedural two-tone siren, police cars in 3D and on the minimap, heat reported to the server (rate-limited and clamped), spark explosion at full heat
-- [ ] Physical-phone check of pursuit performance (police cars + traffic + city geometry at 60 FPS)
+- [ ] Physical-phone check of pursuit performance (police cars + traffic + city geometry at 60 FPS)- [x] TV/couch play: gamepad support (standard mapping, analog steering with deadzone), fullscreen toggle, and a hosted production build for NVIDIA Shield browsers
 
 **Status:** The server owns the truth: it evaluates speed/red-light/impact heat on a bounded tick, spawns and advances police units along the road graph, and emits `pursuit`, `busted`, and `wrecked` messages. The client only mirrors heat for a responsive HUD and reports collisions back, which the server clamps — a hacked client cannot grant itself stars. 128 automated tests cover the rules; lint, build, and typecheck are clean.
 
@@ -210,3 +210,4 @@ The core loop is in: real 3D OSM streets, traffic and pedestrians, missions that
 3. **Production hardening before public play.** Move player profiles and community races from single-process JSON files to a transactional shared database, switch the OSM source to a production-grade one (the current Overpass usage is fine for development but unsuitable for a busy public server), deploy behind HTTPS/WSS, and set `ALLOWED_ORIGINS`.
 4. **Deeper community content.** Player-placed props and ramps, and vote-based moderation (report + hide-by-default + admin tools) over published races. Mission and script mods exist; more script hooks (custom objective logic, per-mission rules) are the natural extension.
 5. **Federation.** Implement the directory service sketched in `docs/FEDERATION.md`, starting with an in-game server URL field (today only the build-time `VITE_MULTIPLAYER_URL` override exists) and a reconnect flow.
+6. **TV and controller polish.** Gamepad-first UX is in, but a dedicated 10-foot UI (bigger HUD text, d-pad menu navigation) and testing on a real Shield would close the loop.

@@ -221,3 +221,53 @@ raw bench JSON: `before.json`, `after.json`.
 - **Truck top speed fell to 69 mph** — a consequence of honest drag + mass; the catalog value
   (33 m/s) is the taper ceiling, drag settles it lower. If a faster truck is wanted, raise
   `engineForce` or lower `dragCoefficient` in `vehicles.json`.
+
+---
+
+# Round 3: launch boost + handling assists (2026-11-27)
+
+Goal: "make it drive even better" — punchier launch, no fishtailing, no spin-outs,
+drifts that survive the handbrake.
+
+## Changes
+
+1. **Launch boost** (`driving-model.ts`): `forwardDriveForce` now multiplies engine
+   force by `1 + LAUNCH_BOOST * (1 - speed / 12 m/s)` with `LAUNCH_BOOST = 0.22` —
+   low-speed punch that fades out by 12 m/s. Shared by client and stepper.
+   New optional handling extra `launchBoostScale` (default 1) lets a vehicle opt
+   out; `motorbike` sets `0` because the extra force pitched the bike into an
+   unrecoverable wheelie (measured: altitude climbed 0.65 → 1.05 m and speed
+   stalled around 9 m/s).
+2. **Grip assist** (`rapier-vehicle.ts`, client-only): bleads lateral velocity with
+   up to 13 m/s² of sideways force at a 6.5/s rate, so the chassis bites into
+   corners instead of skating on the controller's coarse side friction. Fades to
+   12% at full handbrake so drifts survive. Idle below 1.5 m/s of lateral speed.
+3. **Yaw assist** (`rapier-vehicle.ts`, cars only): proportional controller driving
+   the chassis yaw rate toward the kinematic target implied by the steering angle
+   (capped by the grip budget, sign verified by probe). Kills spin-outs and acts
+   as lift-off-slide recovery. Fades to 15% at full handbrake.
+4. **Front-grip cut under handbrake**: front `frictionSlip` scales by
+   `1 - handbrake * 0.55` so the chassis rotates with the rears locked instead of
+   pivoting on full front grip.
+
+## Measured (raycast sim, this tree)
+
+| Vehicle | 0–60 mph | Top speed |
+|---|---|---|
+| sedan | 5.52 s (was ~7) | 47.1 m/s |
+| truck | 12.22 s | 30.9 m/s |
+| sports-car | 3.68 s | 60.5 m/s |
+| motorbike | 2.55 s | 48.0 m/s |
+
+Slalom (sedan, ±0.9 steer at ~14 m/s): peak slip 0.35, car holds the line, no
+spin. Handbrake drift trace unchanged from the previous round (steady ~0.16 rad
+slip angle, `sliding` true) — the drift character is set by the controller's
+tire model, not the assists.
+
+## Notes
+
+- Baseline comparison confirmed the near-zero yaw rate under sustained handbrake
+  at ~13 m/s is pre-existing controller behavior, not an assist artifact.
+- Full suite after changes: **220 tests / 40 files, 0 failures** (was 219).
+- Known pre-existing `tsc --noEmit` loose ends (ImportMeta env types, maplibre
+  worker module declaration, read-only test tweaks) are untouched by this round.

@@ -340,6 +340,65 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
+.arcade-scoreline {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  font-variant-numeric: tabular-nums;
+}
+
+.arcade-score-label {
+  color: #f0ad49;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.16em;
+}
+
+#arcade-score {
+  color: #fff4d4;
+  font-size: 18px;
+  font-weight: 900;
+  text-shadow: 0 0 14px rgba(250, 177, 68, 0.42);
+}
+
+.arcade-combo {
+  margin-left: auto;
+  color: #ffcf73;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.arcade-bestline {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+
+.arcade-bestline strong {
+  color: #c7d7d4;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: normal;
+}
+.arcade-records {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
 .street-name {
   max-width: 210px;
   margin-top: 2px;
@@ -1139,6 +1198,61 @@ body[data-control-mode='touch'] .controls-help {
     0 1px 2px rgba(0, 0, 0, 0.8);
   pointer-events: none;
   user-select: none;
+}
+
+.impact-score-toast[hidden] {
+  display: none;
+}
+.impact-score-toast[data-milestone='true'] {
+  border-color: rgba(126, 231, 173, 0.6);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.34),
+    0 0 22px rgba(105, 224, 155, 0.32);
+  color: #b8f4d0;
+  font-size: 13px;
+  animation: score-pop 1.8s ease-out both;
+}
+
+.impact-score-toast {
+  position: fixed;
+  z-index: 36;
+  top: calc(env(safe-area-inset-top, 0px) + 72px);
+  left: 50%;
+  padding: 9px 15px;
+  transform: translateX(-50%);
+  border: 1px solid rgba(255, 197, 101, 0.55);
+  border-radius: 999px;
+  background: rgba(20, 19, 16, 0.88);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.34),
+    0 0 18px rgba(255, 183, 72, 0.2);
+  color: #ffe1a2;
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+  animation: score-pop 1.5s ease-out both;
+}
+
+@keyframes score-pop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.82);
+  }
+  16% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1.06);
+  }
+  35%,
+  76% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -12px) scale(0.96);
+  }
 }
 .wanted-stars[data-flash='true'] {
   animation: wanted-flash 0.9s ease-in-out infinite;
