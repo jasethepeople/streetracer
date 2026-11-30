@@ -614,6 +614,91 @@ export class EscapeScoreTracker {
   }
 }
 
+/** Timed double-point frenzy unlocked by chaining vehicle smashes. */
+export const RAMPAGE_SMASHES_REQUIRED = 5;
+export const RAMPAGE_DURATION_SECONDS = 15;
+export const RAMPAGE_ACTIVATION_BONUS = 1_000;
+export const RAMPAGE_TICK_SECONDS = 1;
+export const RAMPAGE_TICK_POINTS = 50;
+
+export interface RampageScoreEvent {
+  readonly phase: 'activate' | 'tick';
+  readonly points: number;
+  readonly totalScore: number;
+  readonly remainingSeconds: number;
+}
+
+export class RampageTracker {
+  private score = 0;
+  private chainedSmashes = 0;
+  private lastSmashAtSeconds = Number.NEGATIVE_INFINITY;
+  private endsAtSeconds = Number.NEGATIVE_INFINITY;
+  private nextTickAtSeconds = Number.NEGATIVE_INFINITY;
+  private remainingSecondsValue = 0;
+
+  get totalScore(): number {
+    return this.score;
+  }
+
+  get active(): boolean {
+    return this.remainingSecondsValue > 0;
+  }
+
+  get remainingSeconds(): number {
+    return Math.max(0, Math.round(this.remainingSecondsValue * 10) / 10);
+  }
+
+  reset(): void {
+    this.score = 0;
+    this.chainedSmashes = 0;
+    this.lastSmashAtSeconds = Number.NEGATIVE_INFINITY;
+    this.endsAtSeconds = Number.NEGATIVE_INFINITY;
+    this.nextTickAtSeconds = Number.NEGATIVE_INFINITY;
+    this.remainingSecondsValue = 0;
+  }
+
+  noteSmash(elapsedSeconds: number): RampageScoreEvent | null {
+    const now = Number.isFinite(elapsedSeconds) ? elapsedSeconds : 0;
+    this.chainedSmashes =
+      now - this.lastSmashAtSeconds <= STREAK_WINDOW_SECONDS ? this.chainedSmashes + 1 : 1;
+    this.lastSmashAtSeconds = now;
+    if (this.active || this.chainedSmashes < RAMPAGE_SMASHES_REQUIRED) return null;
+    this.chainedSmashes = 0;
+    this.endsAtSeconds = now + RAMPAGE_DURATION_SECONDS;
+    this.nextTickAtSeconds = now + RAMPAGE_TICK_SECONDS;
+    this.remainingSecondsValue = RAMPAGE_DURATION_SECONDS;
+    this.score += RAMPAGE_ACTIVATION_BONUS;
+    return {
+      phase: 'activate',
+      points: RAMPAGE_ACTIVATION_BONUS,
+      totalScore: this.score,
+      remainingSeconds: this.remainingSeconds,
+    };
+  }
+
+  update(elapsedSeconds: number): RampageScoreEvent | null {
+    const now = Number.isFinite(elapsedSeconds) ? elapsedSeconds : 0;
+    if (this.endsAtSeconds === Number.NEGATIVE_INFINITY) return null;
+    const remaining = this.endsAtSeconds - now;
+    if (remaining <= 0) {
+      this.endsAtSeconds = Number.NEGATIVE_INFINITY;
+      this.nextTickAtSeconds = Number.NEGATIVE_INFINITY;
+      this.remainingSecondsValue = 0;
+      return null;
+    }
+    this.remainingSecondsValue = remaining;
+    if (now < this.nextTickAtSeconds) return null;
+    this.nextTickAtSeconds = now + RAMPAGE_TICK_SECONDS;
+    this.score += RAMPAGE_TICK_POINTS;
+    return {
+      phase: 'tick',
+      points: RAMPAGE_TICK_POINTS,
+      totalScore: this.score,
+      remainingSeconds: this.remainingSeconds,
+    };
+  }
+}
+
 export const STREAK_WINDOW_SECONDS = 5;
 export const MILESTONE_STEP_POINTS = 10_000;
 

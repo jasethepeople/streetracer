@@ -8,6 +8,12 @@ import {
   AirScoreTracker,
   DriftScoreTracker,
   EscapeScoreTracker,
+  RAMPAGE_ACTIVATION_BONUS,
+  RAMPAGE_DURATION_SECONDS,
+  RAMPAGE_SMASHES_REQUIRED,
+  RAMPAGE_TICK_POINTS,
+  type RampageScoreEvent,
+  RampageTracker,
   SmashScoreTracker,
   SpeedScoreTracker,
   type SpeedScoreEvent,
@@ -400,5 +406,81 @@ describe('arcade milestones', () => {
     expect(arcadeMilestone(24_500, 9_000)).toBe(20_000);
     expect(arcadeMilestone(31_200, 24_500)).toBe(30_000);
     expect(arcadeMilestone(500, 12_000)).toBeNull();
+  });
+});
+
+it('crosses milestone boundaries exactly once per threshold', () => {
+  expect(arcadeMilestone(10_000, 9_999)).toBe(10_000);
+  expect(arcadeMilestone(10_001, 9_999)).toBe(10_000);
+});
+
+describe('arcade rampage scoring', () => {
+  function chain(tracker: RampageTracker, at: number): RampageScoreEvent | null {
+    return tracker.noteSmash(at);
+  }
+
+  it('activates after the required smash chain and pays an activation bonus', () => {
+    const tracker = new RampageTracker();
+    let activation: RampageScoreEvent | null = null;
+    for (let index = 0; index < RAMPAGE_SMASHES_REQUIRED; index += 1) {
+      activation = chain(tracker, index * 0.8);
+    }
+    expect(activation?.phase).toBe('activate');
+    expect(activation?.points).toBe(RAMPAGE_ACTIVATION_BONUS);
+    expect(tracker.active).toBe(true);
+  });
+
+  it('pays tick points once per second while active and expires to idle', () => {
+    const tracker = new RampageTracker();
+    const start = 10;
+    for (let index = 0; index < RAMPAGE_SMASHES_REQUIRED; index += 1) {
+      tracker.noteSmash(start - (RAMPAGE_SMASHES_REQUIRED - index) * 0.5);
+    }
+    const activation = tracker.update(start);
+    expect(activation).toBeNull();
+    const firstTick = tracker.update(start + 1.05);
+    expect(firstTick?.phase).toBe('tick');
+    expect(firstTick?.points).toBe(RAMPAGE_TICK_POINTS);
+    expect(tracker.update(start + 1.2)).toBeNull();
+    const secondTick = tracker.update(start + 2.1);
+    expect(secondTick?.points).toBe(RAMPAGE_TICK_POINTS);
+    expect(tracker.update(start + RAMPAGE_DURATION_SECONDS + 0.1)).toBeNull();
+    expect(tracker.active).toBe(false);
+  });
+
+  it('ignores chained smashes while a rampage is already running', () => {
+    const tracker = new RampageTracker();
+    for (let index = 0; index < RAMPAGE_SMASHES_REQUIRED; index += 1) {
+      tracker.noteSmash(index * 0.5);
+    }
+    expect(tracker.active).toBe(true);
+    for (let index = 0; index < RAMPAGE_SMASHES_REQUIRED; index += 1) {
+      expect(tracker.noteSmash(1 + index * 0.5)).toBeNull();
+    }
+    expect(tracker.remainingSeconds).toBeLessThanOrEqual(RAMPAGE_DURATION_SECONDS);
+  });
+
+  it('requires a fresh chain after a long lull between smashes', () => {
+    const tracker = new RampageTracker();
+    for (let index = 0; index < RAMPAGE_SMASHES_REQUIRED - 1; index += 1) {
+      tracker.noteSmash(index * 0.5);
+    }
+    tracker.noteSmash(30);
+    expect(tracker.active).toBe(false);
+    for (let index = 0; index < RAMPAGE_SMASHES_REQUIRED; index += 1) {
+      tracker.noteSmash(30.5 + index * 0.5);
+    }
+    expect(tracker.active).toBe(true);
+  });
+
+  it('resets score and state', () => {
+    const tracker = new RampageTracker();
+    for (let index = 0; index < RAMPAGE_SMASHES_REQUIRED; index += 1) {
+      tracker.noteSmash(index * 0.5);
+    }
+    tracker.reset();
+    expect(tracker.totalScore).toBe(0);
+    expect(tracker.active).toBe(false);
+    expect(tracker.update(0.5)).toBeNull();
   });
 });

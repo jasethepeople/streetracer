@@ -22,10 +22,12 @@ import {
   PedestrianScoreTracker,
   SmashScoreTracker,
   SpeedScoreTracker,
+  RampageTracker,
   type AirScoreEvent,
   type DriftScoreEvent,
   type EscapeScoreEvent,
   type NearMissScoreEvent,
+  type RampageScoreEvent,
   type PedestrianImpactScore,
   type SmashScoreEvent,
   type SpeedScoreEvent,
@@ -47,6 +49,8 @@ export class WorldRuntime {
   private airScoreHandler: ((event: AirScoreEvent) => void) | null = null;
   private readonly smashScore = new SmashScoreTracker();
   private smashScoreHandler: ((event: SmashScoreEvent) => void) | null = null;
+  private readonly rampage = new RampageTracker();
+  private rampageScoreHandler: ((event: RampageScoreEvent) => void) | null = null;
   private readonly speedScore = new SpeedScoreTracker();
   private speedScoreHandler: ((event: SpeedScoreEvent) => void) | null = null;
   private readonly escapeScore = new EscapeScoreTracker();
@@ -137,6 +141,10 @@ export class WorldRuntime {
     this.smashScoreHandler = handler;
   }
 
+  setRampageScoreHandler(handler: ((event: RampageScoreEvent) => void) | null): void {
+    this.rampageScoreHandler = handler;
+  }
+
   setSpeedScoreHandler(handler: ((event: SpeedScoreEvent) => void) | null): void {
     this.speedScoreHandler = handler;
   }
@@ -192,6 +200,8 @@ export class WorldRuntime {
     this.smashScore.reset();
     this.speedScore.reset();
     this.escapeScore.reset();
+    this.escapeScore.reset();
+    this.rampage.reset();
     this.rewardStreak.reset();
     this.renderer.setRoute(null);
     this.renderer.setMissionMarkers([]);
@@ -232,6 +242,8 @@ export class WorldRuntime {
       this.smashScore.totalScore +
       this.speedScore.totalScore +
       this.escapeScore.totalScore +
+      this.escapeScore.totalScore +
+      this.rampage.totalScore +
       this.rewardStreak.bonusScore
     );
   }
@@ -315,6 +327,15 @@ export class WorldRuntime {
         ...speedEvent,
         streakMultiplier: multiplier,
         points: Math.round(speedEvent.points * multiplier),
+        totalScore: this.combinedArcadeScore(),
+      });
+    }
+    const rampageEvent = smashEvent ? this.rampage.noteSmash(elapsedSeconds) : null;
+    const rampageTick = this.rampage.update(elapsedSeconds);
+    const rampageReward = rampageEvent ?? rampageTick;
+    if (rampageReward) {
+      this.rampageScoreHandler?.({
+        ...rampageReward,
         totalScore: this.combinedArcadeScore(),
       });
     }

@@ -265,7 +265,7 @@ function recordArcadeReward(
   totalScore: number,
   points: number,
   combo: number,
-  label: 'COMBO' | 'DRIFT' | 'NEAR MISS' | 'AIR' | 'SMASH' | 'SPEED' | 'ESCAPE',
+  label: 'COMBO' | 'DRIFT' | 'NEAR MISS' | 'AIR' | 'SMASH' | 'SPEED' | 'ESCAPE' | 'RAMPAGE',
   streakMultiplier = 1,
 ): void {
   const score = Math.max(0, Math.floor(totalScore));
@@ -301,7 +301,6 @@ function recordArcadeReward(
     impactScoreToast.dataset.active = 'false';
     impactScoreToast.hidden = true;
   }, 1_500);
-
 }
 
 function respawnPlayer(): void {
@@ -828,6 +827,10 @@ async function initializeWorld(): Promise<void> {
         'vehicle',
         Math.min(100, Math.max(25, Math.round(event.points / 3.5))),
       );
+    });
+    runtime.setRampageScoreHandler((event) => {
+      recordArcadeReward(event.totalScore, event.points, 1, 'RAMPAGE');
+      vehicleAudio.playArcadeReward(event.phase === 'activate' ? 5 : 2, 2.5);
     });
     runtime.setSpeedScoreHandler((event) => {
       recordArcadeReward(
