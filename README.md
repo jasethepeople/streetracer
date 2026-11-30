@@ -32,7 +32,7 @@ Controls:
 - Click **Menu** for missions, garage, scores, and settings.
 - On touchscreens, use the on-screen joystick and camera button.
 
-Drifting at speed, high-speed pedestrian impacts, near-misses with traffic, and air time off ramps and curbs earn arcade points and combo bonuses. Ramming ambient traffic vehicles pays SMASH points, sustained top speed pays SPEED rush ticks, and shaking a wanted level you held for a while pays an ESCAPE bonus. Chaining any of these rewards builds a streak multiplier — up to 3× — that boosts every payout. Ramming ambient traffic earns SMASH points, sustained highway speeds earn SPEED rush ticks, and shaking a wanted level you held for a while pays an ESCAPE bonus. The run score resets when you restart or change location; your personal best is stored locally in IndexedDB, separate from mission credits and leaderboards. Pedestrians briefly stumble and fade rather than showing graphic effects; impacts also raise the wanted system.
+Drifting at speed, high-speed pedestrian impacts, near-misses with traffic, and air time off ramps and curbs earn arcade points and combo bonuses. Ramming ambient traffic pays SMASH points, sustained top speed pays SPEED rush ticks, and shaking a wanted level you held for a while pays an ESCAPE bonus. Chaining any of these rewards builds a streak multiplier — up to 3× — that boosts every payout. The run score resets when you restart or change location; your personal best is stored locally in IndexedDB, separate from mission credits and leaderboards. Pedestrians briefly stumble and fade rather than showing graphic effects; impacts also raise the wanted system.
 
 ## Multiplayer
 
