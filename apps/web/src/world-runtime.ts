@@ -216,6 +216,7 @@ export class WorldRuntime {
       const multiplier = this.rewardStreak.noteReward(elapsedSeconds, escapeEvent.points);
       this.escapeScoreHandler?.({
         ...escapeEvent,
+        streakMultiplier: multiplier,
         points: Math.round(escapeEvent.points * multiplier),
         totalScore: this.combinedArcadeScore(),
       });
@@ -258,6 +259,7 @@ export class WorldRuntime {
       const multiplier = this.rewardStreak.noteReward(elapsedSeconds, event.points);
       this.pedestrianImpactHandler?.({
         ...event,
+        streakMultiplier: multiplier,
         points: Math.round(event.points * multiplier),
         totalScore: this.combinedArcadeScore(),
       });
@@ -271,6 +273,7 @@ export class WorldRuntime {
       const multiplier = this.rewardStreak.noteReward(elapsedSeconds, driftEvent.points);
       this.driftScoreHandler?.({
         ...driftEvent,
+        streakMultiplier: multiplier,
         points: Math.round(driftEvent.points * multiplier),
         totalScore: this.combinedArcadeScore(),
       });
@@ -280,6 +283,7 @@ export class WorldRuntime {
       const multiplier = this.rewardStreak.noteReward(elapsedSeconds, nearMissEvent.points);
       this.nearMissScoreHandler?.({
         ...nearMissEvent,
+        streakMultiplier: multiplier,
         points: Math.round(nearMissEvent.points * multiplier),
         totalScore: this.combinedArcadeScore(),
       });
@@ -289,6 +293,7 @@ export class WorldRuntime {
       const multiplier = this.rewardStreak.noteReward(elapsedSeconds, airEvent.points);
       this.airScoreHandler?.({
         ...airEvent,
+        streakMultiplier: multiplier,
         points: Math.round(airEvent.points * multiplier),
         totalScore: this.combinedArcadeScore(),
       });
@@ -298,6 +303,7 @@ export class WorldRuntime {
       const multiplier = this.rewardStreak.noteReward(elapsedSeconds, smashEvent.points);
       this.smashScoreHandler?.({
         ...smashEvent,
+        streakMultiplier: multiplier,
         points: Math.round(smashEvent.points * multiplier),
         totalScore: this.combinedArcadeScore(),
       });
@@ -307,6 +313,7 @@ export class WorldRuntime {
       const multiplier = this.rewardStreak.noteReward(elapsedSeconds, speedEvent.points);
       this.speedScoreHandler?.({
         ...speedEvent,
+        streakMultiplier: multiplier,
         points: Math.round(speedEvent.points * multiplier),
         totalScore: this.combinedArcadeScore(),
       });

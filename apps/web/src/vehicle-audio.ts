@@ -253,11 +253,12 @@ export class VehicleAudio {
     burst.stop(now + 0.26);
   }
 
-  playArcadeReward(combo: number): void {
+  playArcadeReward(combo: number, streakMultiplier = 1): void {
     const context = this.context;
     if (!context || !this.master) return;
     if (context.state === 'suspended') void context.resume();
-    const baseFrequency = 440 + (clamp(Math.floor(combo), 1, 5) - 1) * 48;
+    const baseFrequency =
+      (440 + (clamp(Math.floor(combo), 1, 5) - 1) * 48) * clamp(streakMultiplier, 1, 2.5);
     const now = context.currentTime;
     const intervals = [1, 1.25, 1.5];
 

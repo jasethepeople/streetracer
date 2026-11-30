@@ -263,6 +263,7 @@ function recordArcadeReward(
   points: number,
   combo: number,
   label: 'COMBO' | 'DRIFT' | 'NEAR MISS' | 'AIR' | 'SMASH' | 'SPEED' | 'ESCAPE',
+  streakMultiplier = 1,
 ): void {
   const score = Math.max(0, Math.floor(totalScore));
   arcadeScore.textContent = score.toLocaleString('en-US');
@@ -278,7 +279,8 @@ function recordArcadeReward(
   }
   const announceRecord = recordNow && arcadeBestLoaded && !arcadeRecordCelebrated;
   arcadeRecordCelebrated ||= announceRecord;
-  const reward = `+${points.toLocaleString('en-US')} · ${combo}× ${label}`;
+  const streakText = streakMultiplier > 1 ? ` · ×${streakMultiplier.toFixed(1)} STREAK` : '';
+  const reward = `+${points.toLocaleString('en-US')} · ${combo}× ${label}${streakText}`;
   impactScoreToast.textContent = announceRecord ? `NEW BEST · ${reward}` : reward;
   impactScoreToast.hidden = false;
   impactScoreToast.dataset.active = 'true';
@@ -287,7 +289,7 @@ function recordArcadeReward(
     impactScoreToast.dataset.active = 'false';
     impactScoreToast.hidden = true;
   }, 1_500);
-  vehicleAudio.playArcadeReward(combo);
+  vehicleAudio.playArcadeReward(combo, streakMultiplier);
 }
 
 function respawnPlayer(): void {
@@ -763,33 +765,75 @@ async function initializeWorld(): Promise<void> {
       vehicleAudio.playImpact(impactMetersPerSecond);
     });
     runtime.setPedestrianImpactHandler((event) => {
-      recordArcadeReward(event.totalScore, event.points, event.combo, 'COMBO');
+      recordArcadeReward(
+        event.totalScore,
+        event.points,
+        event.combo,
+        'COMBO',
+        event.streakMultiplier ?? 1,
+      );
       multiplayer?.sendImpactReport(
         'pedestrian',
         Math.min(100, Math.max(25, Math.round(event.speedMetersPerSecond * 3.5))),
       );
     });
     runtime.setDriftScoreHandler((event) => {
-      recordArcadeReward(event.totalScore, event.points, event.combo, 'DRIFT');
+      recordArcadeReward(
+        event.totalScore,
+        event.points,
+        event.combo,
+        'DRIFT',
+        event.streakMultiplier,
+      );
     });
     runtime.setNearMissScoreHandler((event) => {
-      recordArcadeReward(event.totalScore, event.points, event.combo, 'NEAR MISS');
+      recordArcadeReward(
+        event.totalScore,
+        event.points,
+        event.combo,
+        'NEAR MISS',
+        event.streakMultiplier,
+      );
     });
     runtime.setAirScoreHandler((event) => {
-      recordArcadeReward(event.totalScore, event.points, event.combo, 'AIR');
+      recordArcadeReward(
+        event.totalScore,
+        event.points,
+        event.combo,
+        'AIR',
+        event.streakMultiplier,
+      );
     });
     runtime.setSmashScoreHandler((event) => {
-      recordArcadeReward(event.totalScore, event.points, event.combo, 'SMASH');
+      recordArcadeReward(
+        event.totalScore,
+        event.points,
+        event.combo,
+        'SMASH',
+        event.streakMultiplier,
+      );
       multiplayer?.sendImpactReport(
         'vehicle',
         Math.min(100, Math.max(25, Math.round(event.points / 3.5))),
       );
     });
     runtime.setSpeedScoreHandler((event) => {
-      recordArcadeReward(event.totalScore, event.points, event.combo, 'SPEED');
+      recordArcadeReward(
+        event.totalScore,
+        event.points,
+        event.combo,
+        'SPEED',
+        event.streakMultiplier,
+      );
     });
     runtime.setEscapeScoreHandler((event) => {
-      recordArcadeReward(event.totalScore, event.points, event.combo, 'ESCAPE');
+      recordArcadeReward(
+        event.totalScore,
+        event.points,
+        event.combo,
+        'ESCAPE',
+        event.streakMultiplier,
+      );
     });
     if (currentProfile?.activeMission) renderActiveMission();
     statusMessage = 'Physics ready — streaming nearby streets';

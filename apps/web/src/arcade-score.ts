@@ -13,6 +13,7 @@ export interface PedestrianImpactScore {
   readonly points: number;
   readonly totalScore: number;
   readonly combo: number;
+  readonly streakMultiplier?: number;
   readonly position: Readonly<{ x: number; y: number }>;
 }
 
@@ -123,6 +124,7 @@ export interface DriftScoreEvent {
   readonly points: number;
   readonly totalScore: number;
   readonly combo: number;
+  readonly streakMultiplier?: number;
 }
 
 export class DriftScoreTracker {
@@ -210,6 +212,7 @@ export interface NearMissScoreEvent {
   readonly points: number;
   readonly totalScore: number;
   readonly combo: number;
+  readonly streakMultiplier?: number;
 }
 
 export class NearMissScoreTracker {
@@ -333,6 +336,7 @@ export interface AirScoreEvent {
   readonly points: number;
   readonly totalScore: number;
   readonly combo: number;
+  readonly streakMultiplier?: number;
 }
 
 /** Awards points for real air time off ramps and curbs, with landing combos. */
@@ -405,6 +409,7 @@ export interface SmashScoreEvent {
   readonly points: number;
   readonly totalScore: number;
   readonly combo: number;
+  readonly streakMultiplier?: number;
 }
 
 /** Awards points for ramming ambient traffic vehicles at speed. */
@@ -501,6 +506,7 @@ export interface SpeedScoreEvent {
   readonly points: number;
   readonly totalScore: number;
   readonly combo: number;
+  readonly streakMultiplier?: number;
 }
 
 /** Awards a tick of points for every second sustained above the rush threshold. */
@@ -564,6 +570,7 @@ export interface EscapeScoreEvent {
   readonly points: number;
   readonly totalScore: number;
   readonly combo: number;
+  readonly streakMultiplier?: number;
 }
 
 /** Rewards shaking a sustained wanted level back down to zero. */
