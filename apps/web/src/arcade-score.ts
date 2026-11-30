@@ -322,6 +322,77 @@ export class NearMissScoreTracker {
   }
 }
 
+export const MIN_AIR_TIME_SECONDS = 0.45;
+export const AIR_POINTS_PER_SECOND = 220;
+export const MIN_AIR_LAUNCH_SPEED_MPS = 8;
+export const AIR_COMBO_WINDOW_SECONDS = 6;
+export const MAX_AIR_COMBO = 5;
+
+export interface AirScoreEvent {
+  readonly airTimeSeconds: number;
+  readonly points: number;
+  readonly totalScore: number;
+  readonly combo: number;
+}
+
+/** Awards points for real air time off ramps and curbs, with landing combos. */
+export class AirScoreTracker {
+  private score = 0;
+  private airborne = false;
+  private airStartSeconds: number | null = null;
+  private launchSpeed = 0;
+  private lastLandingAtSeconds = Number.NEGATIVE_INFINITY;
+  private combo = 0;
+
+  get totalScore(): number {
+    return this.score;
+  }
+
+  reset(): void {
+    this.score = 0;
+    this.airborne = false;
+    this.airStartSeconds = null;
+    this.launchSpeed = 0;
+    this.lastLandingAtSeconds = Number.NEGATIVE_INFINITY;
+    this.combo = 0;
+  }
+
+  update(
+    player: Pick<CarState, 'speedMetersPerSecond'>,
+    airborne: boolean,
+    elapsedSeconds: number,
+  ): AirScoreEvent | null {
+    const now = Number.isFinite(elapsedSeconds) ? elapsedSeconds : 0;
+    const speed = Math.abs(player.speedMetersPerSecond);
+    if (airborne) {
+      if (!this.airborne) {
+        this.airborne = true;
+        this.launchSpeed = 0;
+      }
+      this.launchSpeed = Math.max(this.launchSpeed, speed);
+      if (this.launchSpeed >= MIN_AIR_LAUNCH_SPEED_MPS && this.airStartSeconds === null) {
+        this.airStartSeconds = now;
+      }
+      return null;
+    }
+    if (!this.airborne) return null;
+    this.airborne = false;
+    const airStartSeconds = this.airStartSeconds;
+    this.airStartSeconds = null;
+    if (airStartSeconds === null) return null;
+    const airTimeSeconds = now - airStartSeconds;
+    if (airTimeSeconds < MIN_AIR_TIME_SECONDS) return null;
+    this.combo =
+      now - this.lastLandingAtSeconds <= AIR_COMBO_WINDOW_SECONDS
+        ? Math.min(MAX_AIR_COMBO, this.combo + 1)
+        : 1;
+    this.lastLandingAtSeconds = now;
+    const points = Math.round(airTimeSeconds * AIR_POINTS_PER_SECOND * this.combo);
+    this.score += points;
+    return { airTimeSeconds, points, totalScore: this.score, combo: this.combo };
+  }
+}
+
 export function sweptVehicleClearanceMeters(
   start: Readonly<{ x: number; y: number }>,
   end: Readonly<{ x: number; y: number }>,

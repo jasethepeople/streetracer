@@ -262,7 +262,7 @@ function recordArcadeReward(
   totalScore: number,
   points: number,
   combo: number,
-  label: 'COMBO' | 'DRIFT' | 'NEAR MISS',
+  label: 'COMBO' | 'DRIFT' | 'NEAR MISS' | 'AIR',
 ): void {
   const score = Math.max(0, Math.floor(totalScore));
   arcadeScore.textContent = score.toLocaleString('en-US');
@@ -774,6 +774,9 @@ async function initializeWorld(): Promise<void> {
     });
     runtime.setNearMissScoreHandler((event) => {
       recordArcadeReward(event.totalScore, event.points, event.combo, 'NEAR MISS');
+    });
+    runtime.setAirScoreHandler((event) => {
+      recordArcadeReward(event.totalScore, event.points, event.combo, 'AIR');
     });
     if (currentProfile?.activeMission) renderActiveMission();
     statusMessage = 'Physics ready — streaming nearby streets';

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { AmbientActorState } from '@openstreet-racer/shared';
 import { localMetersToLonLat } from '@openstreet-racer/world';
 import {
+  AIR_POINTS_PER_SECOND,
+  AirScoreTracker,
   DriftScoreTracker,
   MIN_PEDESTRIAN_IMPACT_SPEED_MPS,
   NearMissScoreTracker,
@@ -42,6 +44,57 @@ function player(
     headingRadians,
   };
 }
+
+describe('arcade air scoring', () => {
+  it('ignores tiny hops and slow crawls', () => {
+    const tracker = new AirScoreTracker();
+    expect(tracker.update({ speedMetersPerSecond: 5 }, true, 1)).toBeNull();
+    expect(tracker.update({ speedMetersPerSecond: 20 }, true, 1.05)).toBeNull();
+    expect(tracker.update({ speedMetersPerSecond: 20 }, false, 1.2)).toBeNull();
+    expect(tracker.totalScore).toBe(0);
+  });
+
+  it('banks airtime on landing with combo chaining', () => {
+    const tracker = new AirScoreTracker();
+    let time = 0;
+    tracker.update({ speedMetersPerSecond: 20 }, true, time);
+    time += 0.6;
+    const first = tracker.update({ speedMetersPerSecond: 20 }, false, time);
+    expect(first?.airTimeSeconds).toBeCloseTo(0.6, 5);
+    expect(first?.combo).toBe(1);
+    expect(first?.points).toBe(Math.round(0.6 * 220));
+
+    tracker.update({ speedMetersPerSecond: 20 }, true, time + 0.1);
+    time += 0.8;
+    const second = tracker.update({ speedMetersPerSecond: 20 }, false, time);
+    expect(second?.combo).toBe(2);
+    expect(second?.points).toBe(Math.round(second!.airTimeSeconds * AIR_POINTS_PER_SECOND * 2));
+    expect(second?.totalScore).toBe(tracker.totalScore);
+  });
+
+  it('ignores slow launches and resets with the run', () => {
+    const tracker = new AirScoreTracker();
+    tracker.update({ speedMetersPerSecond: 3 }, true, 0);
+    tracker.update({ speedMetersPerSecond: 3 }, false, 1.4);
+    expect(tracker.totalScore).toBe(0);
+    tracker.update({ speedMetersPerSecond: 18 }, true, 2);
+    tracker.update({ speedMetersPerSecond: 18 }, false, 2.7);
+    expect(tracker.totalScore).toBeGreaterThan(0);
+    tracker.reset();
+    expect(tracker.totalScore).toBe(0);
+  });
+
+  it('banks a hop that speeds up mid-air instead of only counting takeoff speed', () => {
+    const tracker = new AirScoreTracker();
+    tracker.update({ speedMetersPerSecond: 3 }, true, 0);
+    tracker.update({ speedMetersPerSecond: 3 }, true, 0.5);
+    tracker.update({ speedMetersPerSecond: 16 }, true, 1);
+    tracker.update({ speedMetersPerSecond: 16 }, true, 1.6);
+    const landing = tracker.update({ speedMetersPerSecond: 16 }, false, 1.8);
+    expect(landing?.airTimeSeconds).toBeCloseTo(0.8, 5);
+    expect(landing?.points).toBe(Math.round(0.8 * 220));
+  });
+});
 
 describe('arcade pedestrian scoring', () => {
   it('scores a moving hit once, with a speed-based score and combo multiplier', () => {

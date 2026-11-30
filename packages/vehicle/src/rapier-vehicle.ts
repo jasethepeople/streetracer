@@ -67,6 +67,15 @@ export class RapierVehicle {
   private rearWheels: readonly number[] = [];
   private damage = 0;
   private traction: TractionState | null = null;
+  /** True when no wheel is touching the ground (jumps, launches). */
+  isAirborne(): boolean {
+    const wheelCount = this.controller.numWheels();
+    for (let wheel = 0; wheel < wheelCount; wheel += 1) {
+      if (this.controller.wheelIsInContact(wheel)) return false;
+    }
+    return wheelCount > 0;
+  }
+
   getTractionState(): TractionState | null {
     return this.traction;
   }

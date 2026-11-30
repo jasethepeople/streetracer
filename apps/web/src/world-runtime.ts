@@ -14,9 +14,11 @@ import { ChunkStreamer } from './chunk-streamer';
 import type { MissionMarker, WorldRenderer } from './world-renderer';
 import type { RemotePlayerRenderState } from './remote-player-store';
 import {
+  AirScoreTracker,
   DriftScoreTracker,
   NearMissScoreTracker,
   PedestrianScoreTracker,
+  type AirScoreEvent,
   type DriftScoreEvent,
   type NearMissScoreEvent,
   type PedestrianImpactScore,
@@ -34,6 +36,8 @@ export class WorldRuntime {
   private driftScoreHandler: ((event: DriftScoreEvent) => void) | null = null;
   private readonly nearMissScore = new NearMissScoreTracker();
   private nearMissScoreHandler: ((event: NearMissScoreEvent) => void) | null = null;
+  private readonly airScore = new AirScoreTracker();
+  private airScoreHandler: ((event: AirScoreEvent) => void) | null = null;
 
   private constructor(
     private readonly renderer: WorldRenderer,
@@ -111,6 +115,10 @@ export class WorldRuntime {
     this.nearMissScoreHandler = handler;
   }
 
+  setAirScoreHandler(handler: ((event: AirScoreEvent) => void) | null): void {
+    this.airScoreHandler = handler;
+  }
+
   setBrakeInput(brake: number): void {
     this.renderer.setBrakeInput(brake);
   }
@@ -154,6 +162,7 @@ export class WorldRuntime {
     this.pedestrianScore.reset();
     this.driftScore.reset();
     this.nearMissScore.reset();
+    this.airScore.reset();
     this.renderer.setRoute(null);
     this.renderer.setMissionMarkers([]);
     this.updateChunks(origin);
@@ -224,6 +233,21 @@ export class WorldRuntime {
           this.pedestrianScore.totalScore +
           this.driftScore.totalScore +
           nearMissEvent.totalScore,
+      });
+    }
+    const airEvent = this.airScore.update(
+      player,
+      this.vehicle.isAirborne(),
+      elapsedSeconds,
+    );
+    if (airEvent) {
+      this.airScoreHandler?.({
+        ...airEvent,
+        totalScore:
+          this.pedestrianScore.totalScore +
+          this.driftScore.totalScore +
+          this.nearMissScore.totalScore +
+          airEvent.totalScore,
       });
     }
     this.renderer.render(state, elapsedSeconds, deltaSeconds, remotePlayers);
