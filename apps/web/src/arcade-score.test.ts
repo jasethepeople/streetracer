@@ -4,8 +4,10 @@ import { localMetersToLonLat } from '@openstreet-racer/world';
 import {
   DriftScoreTracker,
   MIN_PEDESTRIAN_IMPACT_SPEED_MPS,
+  NearMissScoreTracker,
   PedestrianScoreTracker,
   pedestrianImpactPoints,
+  sweptVehicleClearanceMeters,
   sweptVehicleContainsPoint,
 } from './arcade-score';
 
@@ -170,5 +172,63 @@ describe('arcade drift scoring', () => {
     tracker.reset();
     expect(tracker.totalScore).toBe(0);
     expect(tracker.update(null, 20, 1)).toBeNull();
+  });
+});
+
+describe('arcade near-miss scoring', () => {
+  it('rewards a fast, clean close pass with a skill bonus', () => {
+    const tracker = new NearMissScoreTracker();
+    const pedestrian = actor('near-person', 1.75, 0);
+    tracker.update(player(0, -10, 20), [pedestrian], ORIGIN, 0);
+    const reward = tracker.update(player(0, 10, 20), [pedestrian], ORIGIN, 0.1);
+
+    expect(reward).toMatchObject({ actorId: 'near-person', actorKind: 'pedestrian', combo: 1 });
+    expect(reward?.clearanceMeters).toBeCloseTo(0.83, 1);
+    expect(reward?.points).toBeGreaterThan(200);
+    expect(tracker.totalScore).toBe(reward?.points);
+  });
+
+  it('does not reward slow passes, collisions, or distant traffic', () => {
+    const slowTracker = new NearMissScoreTracker();
+    const pedestrian = actor('slow-pass', 1.75, 0);
+    slowTracker.update(player(0, -10, 8), [pedestrian], ORIGIN, 0);
+    expect(slowTracker.update(player(0, 10, 8), [pedestrian], ORIGIN, 0.1)).toBeNull();
+
+    const collisionTracker = new NearMissScoreTracker();
+    const collision = actor('collision', 0.6, 0);
+    collisionTracker.update(player(0, -10, 20), [collision], ORIGIN, 0);
+    expect(collisionTracker.update(player(0, 10, 20), [collision], ORIGIN, 0.1)).toBeNull();
+
+    const distantTracker = new NearMissScoreTracker();
+    const distant = actor('distant', 5, 0, 'vehicle');
+    distantTracker.update(player(0, -10, 20), [distant], ORIGIN, 0);
+    expect(distantTracker.update(player(0, 10, 20), [distant], ORIGIN, 0.1)).toBeNull();
+  });
+
+  it('chains separate close passes, then clears the streak on a new run', () => {
+    const tracker = new NearMissScoreTracker();
+    const firstActor = actor('first-pass', 1.75, 0);
+    const secondActor = actor('second-pass', 1.75, 20, 'vehicle');
+    tracker.update(player(0, -10, 20), [firstActor, secondActor], ORIGIN, 0);
+    const first = tracker.update(player(0, 10, 20), [firstActor, secondActor], ORIGIN, 0.1);
+    tracker.update(player(0, 10, 20), [firstActor, secondActor], ORIGIN, 1);
+    const second = tracker.update(player(0, 30, 20), [firstActor, secondActor], ORIGIN, 2);
+
+    expect(first?.combo).toBe(1);
+    expect(second?.combo).toBe(2);
+    tracker.reset();
+    expect(tracker.totalScore).toBe(0);
+  });
+
+  it('measures clearance from the swept vehicle body, not its center', () => {
+    const gap = sweptVehicleClearanceMeters(
+      { x: 0, y: -10 },
+      { x: 0, y: 10 },
+      0,
+      { x: 1.75, y: 0 },
+      4.2,
+      1.84,
+    );
+    expect(gap).toBeCloseTo(0.83, 1);
   });
 });

@@ -15,8 +15,10 @@ import type { MissionMarker, WorldRenderer } from './world-renderer';
 import type { RemotePlayerRenderState } from './remote-player-store';
 import {
   DriftScoreTracker,
+  NearMissScoreTracker,
   PedestrianScoreTracker,
   type DriftScoreEvent,
+  type NearMissScoreEvent,
   type PedestrianImpactScore,
 } from './arcade-score';
 
@@ -30,6 +32,8 @@ export class WorldRuntime {
   private pedestrianImpactHandler: ((event: PedestrianImpactScore) => void) | null = null;
   private readonly driftScore = new DriftScoreTracker();
   private driftScoreHandler: ((event: DriftScoreEvent) => void) | null = null;
+  private readonly nearMissScore = new NearMissScoreTracker();
+  private nearMissScoreHandler: ((event: NearMissScoreEvent) => void) | null = null;
 
   private constructor(
     private readonly renderer: WorldRenderer,
@@ -103,6 +107,10 @@ export class WorldRuntime {
     this.driftScoreHandler = handler;
   }
 
+  setNearMissScoreHandler(handler: ((event: NearMissScoreEvent) => void) | null): void {
+    this.nearMissScoreHandler = handler;
+  }
+
   setBrakeInput(brake: number): void {
     this.renderer.setBrakeInput(brake);
   }
@@ -145,6 +153,7 @@ export class WorldRuntime {
     this.worldSnapshot = null;
     this.pedestrianScore.reset();
     this.driftScore.reset();
+    this.nearMissScore.reset();
     this.renderer.setRoute(null);
     this.renderer.setMissionMarkers([]);
     this.updateChunks(origin);
@@ -157,6 +166,7 @@ export class WorldRuntime {
     this.renderer.shiftOrigin(shift, nextOrigin);
     this.pedestrianScore.resetPosition();
     this.driftScore.resetStreak();
+    this.nearMissScore.resetPosition();
   }
 
   render(
@@ -181,7 +191,10 @@ export class WorldRuntime {
       );
       this.pedestrianImpactHandler?.({
         ...event,
-        totalScore: this.pedestrianScore.totalScore + this.driftScore.totalScore,
+        totalScore:
+          this.pedestrianScore.totalScore +
+          this.driftScore.totalScore +
+          this.nearMissScore.totalScore,
       });
     }
     const driftEvent = this.driftScore.update(
@@ -192,7 +205,25 @@ export class WorldRuntime {
     if (driftEvent) {
       this.driftScoreHandler?.({
         ...driftEvent,
-        totalScore: this.pedestrianScore.totalScore + driftEvent.totalScore,
+        totalScore:
+          this.pedestrianScore.totalScore +
+          driftEvent.totalScore +
+          this.nearMissScore.totalScore,
+      });
+    }
+    const nearMissEvent = this.nearMissScore.update(
+      player,
+      actors,
+      state.origin,
+      elapsedSeconds,
+    );
+    if (nearMissEvent) {
+      this.nearMissScoreHandler?.({
+        ...nearMissEvent,
+        totalScore:
+          this.pedestrianScore.totalScore +
+          this.driftScore.totalScore +
+          nearMissEvent.totalScore,
       });
     }
     this.renderer.render(state, elapsedSeconds, deltaSeconds, remotePlayers);

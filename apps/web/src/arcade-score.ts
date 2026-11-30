@@ -195,6 +195,158 @@ export class DriftScoreTracker {
   }
 }
 
+export const MIN_NEAR_MISS_SPEED_MPS = 11;
+export const MIN_NEAR_MISS_CLEARANCE_METERS = 0.18;
+export const MAX_NEAR_MISS_CLEARANCE_METERS = 1.6;
+export const NEAR_MISS_COMBO_WINDOW_SECONDS = 4;
+export const NEAR_MISS_ACTOR_COOLDOWN_SECONDS = 2.5;
+export const NEAR_MISS_EVENT_COOLDOWN_SECONDS = 0.7;
+export const MAX_NEAR_MISS_COMBO = 5;
+
+export interface NearMissScoreEvent {
+  readonly actorId: string;
+  readonly actorKind: AmbientActorState['kind'];
+  readonly clearanceMeters: number;
+  readonly points: number;
+  readonly totalScore: number;
+  readonly combo: number;
+}
+
+export class NearMissScoreTracker {
+  private score = 0;
+  private previousPosition: Readonly<{ x: number; y: number }> | null = null;
+  private readonly previousClearances = new Map<string, number>();
+  private readonly actorAwardTimes = new Map<string, number>();
+  private lastAwardAtSeconds = Number.NEGATIVE_INFINITY;
+  private combo = 0;
+
+  get totalScore(): number {
+    return this.score;
+  }
+
+  reset(): void {
+    this.score = 0;
+    this.resetPosition();
+    this.actorAwardTimes.clear();
+    this.lastAwardAtSeconds = Number.NEGATIVE_INFINITY;
+    this.combo = 0;
+  }
+
+  resetPosition(): void {
+    this.previousPosition = null;
+    this.previousClearances.clear();
+  }
+
+  update(
+    player: PlayerPose,
+    actors: readonly AmbientActorState[],
+    origin: Readonly<LonLat>,
+    elapsedSeconds: number,
+  ): NearMissScoreEvent | null {
+    const now = Number.isFinite(elapsedSeconds) ? elapsedSeconds : 0;
+    const currentPosition = { x: player.position.x, y: player.position.y };
+    const previousPosition = this.previousPosition ?? currentPosition;
+    const speed = Math.abs(player.speedMetersPerSecond);
+    const vehicle = getVehicleDefinition(player.vehicleId);
+    const activeActors = new Set(actors.map((actor) => actor.id));
+
+    for (const actorId of this.previousClearances.keys()) {
+      if (!activeActors.has(actorId)) this.previousClearances.delete(actorId);
+    }
+    for (const actorId of this.actorAwardTimes.keys()) {
+      if (!activeActors.has(actorId)) this.actorAwardTimes.delete(actorId);
+    }
+
+    let candidate: NearMissScoreEvent | null = null;
+    for (const actor of actors) {
+      const position = lonLatToLocalMeters(actor.position, origin);
+      const previousClearance = this.previousClearances.get(actor.id);
+      const currentClearance = sweptVehicleClearanceMeters(
+        currentPosition,
+        currentPosition,
+        player.headingRadians,
+        position,
+        vehicle.dimensions.length,
+        vehicle.dimensions.width,
+      );
+      const sweptClearance = sweptVehicleClearanceMeters(
+        previousPosition,
+        currentPosition,
+        player.headingRadians,
+        position,
+        vehicle.dimensions.length,
+        vehicle.dimensions.width,
+      );
+      this.previousClearances.set(actor.id, currentClearance);
+
+      if (
+        speed < MIN_NEAR_MISS_SPEED_MPS ||
+        previousClearance === undefined ||
+        previousClearance <= MAX_NEAR_MISS_CLEARANCE_METERS ||
+        sweptClearance < MIN_NEAR_MISS_CLEARANCE_METERS ||
+        sweptClearance > MAX_NEAR_MISS_CLEARANCE_METERS ||
+        now - (this.actorAwardTimes.get(actor.id) ?? Number.NEGATIVE_INFINITY) <
+          NEAR_MISS_ACTOR_COOLDOWN_SECONDS ||
+        now - this.lastAwardAtSeconds < NEAR_MISS_EVENT_COOLDOWN_SECONDS
+      ) {
+        continue;
+      }
+
+      const points = Math.round(
+        120 + speed * 5 + (MAX_NEAR_MISS_CLEARANCE_METERS - sweptClearance) * 45,
+      );
+      if (!candidate || sweptClearance < candidate.clearanceMeters) {
+        candidate = {
+          actorId: actor.id,
+          actorKind: actor.kind,
+          clearanceMeters: sweptClearance,
+          points,
+          totalScore: 0,
+          combo: 0,
+        };
+      }
+    }
+
+    this.previousPosition = currentPosition;
+    if (!candidate) return null;
+
+    this.combo =
+      now - this.lastAwardAtSeconds <= NEAR_MISS_COMBO_WINDOW_SECONDS
+        ? Math.min(MAX_NEAR_MISS_COMBO, this.combo + 1)
+        : 1;
+    this.lastAwardAtSeconds = now;
+    this.actorAwardTimes.set(candidate.actorId, now);
+    const points = candidate.points * this.combo;
+    this.score += points;
+    return { ...candidate, points, totalScore: this.score, combo: this.combo };
+  }
+}
+
+export function sweptVehicleClearanceMeters(
+  start: Readonly<{ x: number; y: number }>,
+  end: Readonly<{ x: number; y: number }>,
+  headingRadians: number,
+  point: Readonly<{ x: number; y: number }>,
+  vehicleLengthMeters: number,
+  vehicleWidthMeters: number,
+): number {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const lengthSquared = dx * dx + dy * dy;
+  const amount =
+    lengthSquared > 1e-8
+      ? clamp(((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared, 0, 1)
+      : 1;
+  const relativeX = point.x - (start.x + dx * amount);
+  const relativeY = point.y - (start.y + dy * amount);
+  const heading = Number.isFinite(headingRadians) ? headingRadians : 0;
+  const lateral = relativeX * Math.cos(heading) - relativeY * Math.sin(heading);
+  const forward = relativeX * Math.sin(heading) + relativeY * Math.cos(heading);
+  const sideClearance = Math.max(0, Math.abs(lateral) - Math.max(0.35, vehicleWidthMeters * 0.5));
+  const endClearance = Math.max(0, Math.abs(forward) - Math.max(0.5, vehicleLengthMeters * 0.5));
+  return Math.hypot(sideClearance, endClearance);
+}
+
 export function sweptVehicleContainsPoint(
   start: Readonly<{ x: number; y: number }>,
   end: Readonly<{ x: number; y: number }>,
