@@ -26,6 +26,19 @@ const STORE_NAME = 'save';
 const SETTINGS_KEY = 'settings';
 const PROFILE_KEY = 'profile';
 const ARCADE_BEST_SCORE_KEY = 'arcade-best-score';
+const ARCADE_RECORDS_KEY = 'arcade-records';
+
+export interface ArcadeRecords {
+  readonly topSpeedMetersPerSecond: number;
+  readonly longestDriftSeconds: number;
+  readonly biggestAirSeconds: number;
+}
+
+export const DEFAULT_ARCADE_RECORDS: ArcadeRecords = {
+  topSpeedMetersPerSecond: 0,
+  longestDriftSeconds: 0,
+  biggestAirSeconds: 0,
+};
 
 export class ProgressStore {
   private readonly memory = new Map<string, unknown>();
@@ -57,6 +70,39 @@ export class ProgressStore {
     const current = typeof cached === 'number' ? cached : await this.loadArcadeBestScore();
     const best = Math.max(current, candidate);
     await this.put(ARCADE_BEST_SCORE_KEY, best);
+    return best;
+  }
+  async loadArcadeRecords(): Promise<ArcadeRecords> {
+    const value = await this.get(ARCADE_RECORDS_KEY);
+    if (!isRecord(value)) return { ...DEFAULT_ARCADE_RECORDS };
+    const number = (key: string) =>
+      typeof value[key] === 'number' && Number.isFinite(value[key])
+        ? Math.max(0, value[key] as number)
+        : 0;
+    return {
+      topSpeedMetersPerSecond: number('topSpeedMetersPerSecond'),
+      longestDriftSeconds: number('longestDriftSeconds'),
+      biggestAirSeconds: number('biggestAirSeconds'),
+    };
+  }
+
+  async saveArcadeRecords(records: ArcadeRecords): Promise<ArcadeRecords> {
+    const current = await this.loadArcadeRecords();
+    const best = {
+      topSpeedMetersPerSecond: Math.max(
+        current.topSpeedMetersPerSecond,
+        clampNumber(records.topSpeedMetersPerSecond),
+      ),
+      longestDriftSeconds: Math.max(
+        current.longestDriftSeconds,
+        clampNumber(records.longestDriftSeconds),
+      ),
+      biggestAirSeconds: Math.max(
+        current.biggestAirSeconds,
+        clampNumber(records.biggestAirSeconds),
+      ),
+    };
+    await this.put(ARCADE_RECORDS_KEY, best);
     return best;
   }
 
@@ -168,4 +214,8 @@ function parseSettings(value: unknown): GameSettings {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function clampNumber(value: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0;
 }

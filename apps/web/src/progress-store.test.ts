@@ -60,3 +60,35 @@ describe('local progress store', () => {
     });
   });
 });
+
+describe('arcade records persistence', () => {
+  it('merges records by keeping each maximum and rejects bad input', async () => {
+    const store = new ProgressStore();
+    expect(await store.loadArcadeRecords()).toEqual({
+      topSpeedMetersPerSecond: 0,
+      longestDriftSeconds: 0,
+      biggestAirSeconds: 0,
+    });
+    await store.saveArcadeRecords({
+      topSpeedMetersPerSecond: 40,
+      longestDriftSeconds: 3.2,
+      biggestAirSeconds: 0.9,
+    });
+    const merged = await store.saveArcadeRecords({
+      topSpeedMetersPerSecond: 35,
+      longestDriftSeconds: 5.4,
+      biggestAirSeconds: 0.4,
+    });
+    expect(merged).toEqual({
+      topSpeedMetersPerSecond: 40,
+      longestDriftSeconds: 5.4,
+      biggestAirSeconds: 0.9,
+    });
+    await store.saveArcadeRecords({
+      topSpeedMetersPerSecond: Number.NaN,
+      longestDriftSeconds: -2,
+      biggestAirSeconds: Number.POSITIVE_INFINITY,
+    });
+    expect(await store.loadArcadeRecords()).toEqual(merged);
+  });
+});

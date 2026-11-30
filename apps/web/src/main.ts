@@ -29,7 +29,13 @@ import { MultiplayerClient, defaultMultiplayerUrl, getOrCreateHandle } from './m
 import { RemotePlayerStore } from './remote-player-store';
 import { GameMenu } from './game-menu';
 import { loadVehicleMods } from './mod-loader';
-import { DEFAULT_GAME_SETTINGS, ProgressStore, type GameSettings } from './progress-store';
+import {
+  DEFAULT_ARCADE_RECORDS,
+  DEFAULT_GAME_SETTINGS,
+  ProgressStore,
+  type ArcadeRecords,
+  type GameSettings,
+} from './progress-store';
 import { WantedSystem, WANTED_LEVELS } from './wanted-system';
 import type { WorldRuntime } from './world-runtime';
 import type { MissionMarker } from './world-renderer';
@@ -50,6 +56,7 @@ const arcadeScore = element<HTMLElement>('arcade-score');
 const arcadeCombo = element<HTMLElement>('arcade-combo');
 const arcadeBest = element<HTMLElement>('arcade-best');
 const impactScoreToast = element<HTMLElement>('impact-score-toast');
+const arcadeRecordsLine = element<HTMLElement>('arcade-records');
 const searchMessage = element<HTMLParagraphElement>('search-message');
 const cityForm = element<HTMLFormElement>('city-search');
 const cityQuery = element<HTMLInputElement>('city-query');
@@ -84,6 +91,9 @@ const hudElements = {
 };
 
 let currentSettings: GameSettings = DEFAULT_GAME_SETTINGS;
+let arcadeRecords: ArcadeRecords = DEFAULT_ARCADE_RECORDS;
+let arcadeRecordsLoaded = false;
+let sessionRecords: ArcadeRecords = DEFAULT_ARCADE_RECORDS;
 let currentProfile: PlayerProfile | null = null;
 let reportedDamage = 0;
 let nextDamageReportAt = 0;
@@ -171,6 +181,11 @@ void progressStore.loadArcadeBestScore().then((score) => {
   arcadeBest.textContent = arcadeBestScore.toLocaleString('en-US');
   arcadeBestLoaded = true;
 });
+void progressStore.loadArcadeRecords().then((records) => {
+  arcadeRecords = records;
+  arcadeRecordsLoaded = true;
+  renderArcadeRecords();
+});
 
 void progressStore.loadSettings().then((settings) => applySettings(settings, true));
 masterVolume.value = String(vehicleAudio.volume);
@@ -251,11 +266,47 @@ function startAt(location: LonLat, label: string, status: string): void {
   multiplayer?.relocate();
 }
 
+function renderArcadeRecords(): void {
+  const topSpeedMph =
+    Math.max(arcadeRecords.topSpeedMetersPerSecond, sessionRecords.topSpeedMetersPerSecond) *
+    2.23694;
+  const longestDrift = Math.max(
+    arcadeRecords.longestDriftSeconds,
+    sessionRecords.longestDriftSeconds,
+  );
+  const biggestAir = Math.max(arcadeRecords.biggestAirSeconds, sessionRecords.biggestAirSeconds);
+  arcadeRecordsLine.textContent = `${topSpeedMph.toFixed(0)} MPH · ${longestDrift.toFixed(1)}s drift · ${biggestAir.toFixed(1)}s air`;
+}
+
+function noteSessionRecord(key: keyof ArcadeRecords, value: number): void {
+  if (!Number.isFinite(value) || value <= sessionRecords[key]) return;
+  sessionRecords = { ...sessionRecords, [key]: value };
+  renderArcadeRecords();
+  if (!arcadeRecordsLoaded) return;
+  const merged: ArcadeRecords = {
+    topSpeedMetersPerSecond: Math.max(
+      arcadeRecords.topSpeedMetersPerSecond,
+      sessionRecords.topSpeedMetersPerSecond,
+    ),
+    longestDriftSeconds: Math.max(
+      arcadeRecords.longestDriftSeconds,
+      sessionRecords.longestDriftSeconds,
+    ),
+    biggestAirSeconds: Math.max(arcadeRecords.biggestAirSeconds, sessionRecords.biggestAirSeconds),
+  };
+  void progressStore.saveArcadeRecords(merged).then((saved) => {
+    arcadeRecords = saved;
+    arcadeRecordsLoaded = true;
+  });
+}
+
 function resetArcadeScore(): void {
   arcadeScore.textContent = '0';
   arcadeCombo.textContent = 'SCORE';
   arcadeRecordCelebrated = false;
   arcadeMilestoneScore = 0;
+  sessionRecords = DEFAULT_ARCADE_RECORDS;
+  renderArcadeRecords();
   impactScoreToast.hidden = true;
   impactScoreToast.dataset.active = 'false';
   window.clearTimeout(impactScoreToastTimer);
@@ -796,6 +847,7 @@ async function initializeWorld(): Promise<void> {
         'DRIFT',
         event.streakMultiplier,
       );
+      noteSessionRecord('longestDriftSeconds', event.durationSeconds);
     });
     runtime.setNearMissScoreHandler((event) => {
       recordArcadeReward(
@@ -814,6 +866,7 @@ async function initializeWorld(): Promise<void> {
         'AIR',
         event.streakMultiplier,
       );
+      noteSessionRecord('biggestAirSeconds', event.airTimeSeconds);
     });
     runtime.setSmashScoreHandler((event) => {
       recordArcadeReward(
@@ -840,6 +893,7 @@ async function initializeWorld(): Promise<void> {
         'SPEED',
         event.streakMultiplier,
       );
+      noteSessionRecord('topSpeedMetersPerSecond', event.speedMetersPerSecond);
     });
     runtime.setEscapeScoreHandler((event) => {
       recordArcadeReward(

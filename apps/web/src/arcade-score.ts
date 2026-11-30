@@ -121,6 +121,7 @@ export const DRIFT_COMBO_WINDOW_SECONDS = 4;
 export const MAX_DRIFT_COMBO = 5;
 
 export interface DriftScoreEvent {
+  readonly durationSeconds: number;
   readonly points: number;
   readonly totalScore: number;
   readonly combo: number;
@@ -132,6 +133,7 @@ export class DriftScoreTracker {
   private active = false;
   private currentPoints = 0;
   private currentCombo = 0;
+  private currentDurationSeconds = 0;
   private lastUpdateSeconds = Number.NEGATIVE_INFINITY;
   private lastCompletedAtSeconds = Number.NEGATIVE_INFINITY;
 
@@ -148,6 +150,7 @@ export class DriftScoreTracker {
     this.active = false;
     this.currentPoints = 0;
     this.currentCombo = 0;
+    this.currentDurationSeconds = 0;
     this.lastUpdateSeconds = Number.NEGATIVE_INFINITY;
     this.lastCompletedAtSeconds = Number.NEGATIVE_INFINITY;
   }
@@ -168,6 +171,7 @@ export class DriftScoreTracker {
       if (!this.active) {
         this.active = true;
         this.currentPoints = 0;
+        this.currentDurationSeconds = 0;
         this.currentCombo =
           now - this.lastCompletedAtSeconds <= DRIFT_COMBO_WINDOW_SECONDS
             ? Math.min(MAX_DRIFT_COMBO, this.currentCombo + 1)
@@ -178,6 +182,7 @@ export class DriftScoreTracker {
         ? clamp(now - this.lastUpdateSeconds, 0, 0.1)
         : 0;
       this.currentPoints += (speed * 1.5 + slip * 35) * deltaSeconds;
+      this.currentDurationSeconds += deltaSeconds;
       this.lastUpdateSeconds = now;
       return null;
     }
@@ -193,7 +198,11 @@ export class DriftScoreTracker {
     const points = Math.round(this.currentPoints * this.currentCombo);
     this.score += points;
     this.currentPoints = 0;
-    return points >= 50 ? { points, totalScore: this.score, combo: this.currentCombo } : null;
+    const durationSeconds = this.currentDurationSeconds;
+    this.currentDurationSeconds = 0;
+    return points >= 50
+      ? { points, totalScore: this.score, combo: this.currentCombo, durationSeconds }
+      : null;
   }
 }
 
