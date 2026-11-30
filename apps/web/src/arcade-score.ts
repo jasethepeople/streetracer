@@ -606,6 +606,41 @@ export class EscapeScoreTracker {
     return { wantedLevel: previousLevel, points, totalScore: this.score, combo: 1 };
   }
 }
+
+export const STREAK_WINDOW_SECONDS = 5;
+export const STREAK_STEP_BONUS = 0.25;
+export const MAX_STREAK_MULTIPLIER = 3;
+
+/** Escalating cross-arcade streak: chained rewards of any kind boost later payouts. */
+export class RewardStreak {
+  private bonusScoreValue = 0;
+  private streakCount = 0;
+  private lastRewardAtSeconds = Number.NEGATIVE_INFINITY;
+
+  get bonusScore(): number {
+    return this.bonusScoreValue;
+  }
+
+  reset(): void {
+    this.bonusScoreValue = 0;
+    this.streakCount = 0;
+    this.lastRewardAtSeconds = Number.NEGATIVE_INFINITY;
+  }
+
+  noteReward(elapsedSeconds: number, points: number): number {
+    const now = Number.isFinite(elapsedSeconds) ? elapsedSeconds : 0;
+    this.streakCount =
+      now - this.lastRewardAtSeconds <= STREAK_WINDOW_SECONDS ? this.streakCount + 1 : 1;
+    this.lastRewardAtSeconds = now;
+    const multiplier = Math.min(
+      MAX_STREAK_MULTIPLIER,
+      1 + STREAK_STEP_BONUS * Math.min(8, this.streakCount - 1),
+    );
+    if (multiplier > 1) this.bonusScoreValue += Math.round(points * (multiplier - 1));
+    return multiplier;
+  }
+}
+
 export function sweptVehicleClearanceMeters(
   start: Readonly<{ x: number; y: number }>,
   end: Readonly<{ x: number; y: number }>,

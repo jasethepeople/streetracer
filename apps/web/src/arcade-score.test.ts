@@ -14,6 +14,7 @@ import {
   NearMissScoreTracker,
   PedestrianScoreTracker,
   pedestrianImpactPoints,
+  RewardStreak,
   sweptVehicleClearanceMeters,
   sweptVehicleContainsPoint,
 } from './arcade-score';
@@ -297,7 +298,9 @@ describe('arcade smash scoring', () => {
     const first = tracker.update(player(0, 0, 12), [actor('car-a', 0, 1.9, 'vehicle')], ORIGIN, 1);
     expect(first).not.toBeNull();
     expect(first?.points).toBeGreaterThan(0);
-    expect(tracker.update(player(0, 1, 12), [actor('car-b', 0, 2, 'pedestrian')], ORIGIN, 2)).toBeNull();
+    expect(
+      tracker.update(player(0, 1, 12), [actor('car-b', 0, 2, 'pedestrian')], ORIGIN, 2),
+    ).toBeNull();
   });
 
   it('respects the per-actor cooldown and event cooldown', () => {
@@ -315,12 +318,7 @@ describe('arcade smash scoring', () => {
     let now = 0;
     const hits = [0, 1, 2, 3, 4, 5, 6].map((index) => {
       const car = actor(`car-${index}`, index * 3, index * 3 + 0.1, 'vehicle');
-      const event = tracker.update(
-        player(index * 3, index * 3, 12),
-        [car],
-        ORIGIN,
-        (now += 0.6),
-      );
+      const event = tracker.update(player(index * 3, index * 3, 12), [car], ORIGIN, (now += 0.6));
       return event?.combo ?? 0;
     });
     expect(hits).toEqual([1, 2, 3, 4, 5, 5, 5]);
@@ -346,6 +344,32 @@ describe('arcade speed rush scoring', () => {
     expect(tracker.update(10, 0.6)).toBeNull();
     const again = tracker.update(34, 8);
     expect(again?.combo).toBe(1);
+  });
+});
+
+describe('arcade reward streak multiplier', () => {
+  it('escalates chained rewards of any kind and banks the bonus', () => {
+    const streak = new RewardStreak();
+    expect(streak.noteReward(0, 100)).toBe(1);
+    expect(streak.noteReward(1, 100)).toBe(1.25);
+    expect(streak.noteReward(2, 100)).toBe(1.5);
+    expect(streak.bonusScore).toBe(75);
+    let multiplier = 1;
+    for (let index = 3; index <= 12; index += 1) {
+      multiplier = streak.noteReward(index, 100);
+    }
+    expect(multiplier).toBe(3);
+  });
+
+  it('drops back to the base multiplier after a lull and resets with the run', () => {
+    const streak = new RewardStreak();
+    for (let index = 0; index < 5; index += 1) streak.noteReward(index, 100);
+    expect(streak.bonusScore).toBe(250);
+    expect(streak.noteReward(20, 100)).toBe(1);
+    expect(streak.bonusScore).toBe(250);
+    streak.reset();
+    expect(streak.bonusScore).toBe(0);
+    expect(streak.noteReward(21, 100)).toBe(1);
   });
 });
 
