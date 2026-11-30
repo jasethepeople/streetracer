@@ -3,8 +3,13 @@ import type { AmbientActorState } from '@openstreet-racer/shared';
 import { localMetersToLonLat } from '@openstreet-racer/world';
 import {
   AIR_POINTS_PER_SECOND,
+  ESCAPE_POINTS_PER_STAR,
   AirScoreTracker,
   DriftScoreTracker,
+  EscapeScoreTracker,
+  SmashScoreTracker,
+  SpeedScoreTracker,
+  type SpeedScoreEvent,
   MIN_PEDESTRIAN_IMPACT_SPEED_MPS,
   NearMissScoreTracker,
   PedestrianScoreTracker,
@@ -283,5 +288,81 @@ describe('arcade near-miss scoring', () => {
       1.84,
     );
     expect(gap).toBeCloseTo(0.83, 1);
+  });
+});
+
+describe('arcade smash scoring', () => {
+  it('rewards ramming ambient vehicles at speed but ignores pedestrians', () => {
+    const tracker = new SmashScoreTracker();
+    const first = tracker.update(player(0, 0, 12), [actor('car-a', 0, 1.9, 'vehicle')], ORIGIN, 1);
+    expect(first).not.toBeNull();
+    expect(first?.points).toBeGreaterThan(0);
+    expect(tracker.update(player(0, 1, 12), [actor('car-b', 0, 2, 'pedestrian')], ORIGIN, 2)).toBeNull();
+  });
+
+  it('respects the per-actor cooldown and event cooldown', () => {
+    const tracker = new SmashScoreTracker();
+    const car = actor('car-a', 0, 1.9, 'vehicle');
+    const first = tracker.update(player(0, 0, 12), [car], ORIGIN, 1);
+    expect(first).not.toBeNull();
+    expect(tracker.update(player(0, 0.1, 12), [car], ORIGIN, 1.1)).toBeNull();
+    const later = tracker.update(player(0, 0.2, 12), [car], ORIGIN, 5);
+    expect(later).not.toBeNull();
+  });
+
+  it('builds a combo across chained smashes and caps it', () => {
+    const tracker = new SmashScoreTracker();
+    let now = 0;
+    const hits = [0, 1, 2, 3, 4, 5, 6].map((index) => {
+      const car = actor(`car-${index}`, index * 3, index * 3 + 0.1, 'vehicle');
+      const event = tracker.update(
+        player(index * 3, index * 3, 12),
+        [car],
+        ORIGIN,
+        (now += 0.6),
+      );
+      return event?.combo ?? 0;
+    });
+    expect(hits).toEqual([1, 2, 3, 4, 5, 5, 5]);
+  });
+});
+
+describe('arcade speed rush scoring', () => {
+  it('awards a tick per sustained second above the rush threshold', () => {
+    const tracker = new SpeedScoreTracker();
+    expect(tracker.update(10, 0)).toBeNull();
+    let last: SpeedScoreEvent | null = null;
+    for (let frame = 1; frame <= 60; frame += 1) {
+      last = tracker.update(34, frame / 30);
+    }
+    expect(last).not.toBeNull();
+    expect(tracker.totalScore).toBeGreaterThan(0);
+    expect(last?.combo).toBeGreaterThan(1);
+  });
+
+  it('resets the combo after slowing down for a while', () => {
+    const tracker = new SpeedScoreTracker();
+    for (let frame = 0; frame <= 30; frame += 1) tracker.update(34, frame / 30);
+    expect(tracker.update(10, 0.6)).toBeNull();
+    const again = tracker.update(34, 8);
+    expect(again?.combo).toBe(1);
+  });
+});
+
+describe('arcade escape scoring', () => {
+  it('rewards escaping a wanted level held long enough', () => {
+    const tracker = new EscapeScoreTracker();
+    expect(tracker.update(2, 1)).toBeNull();
+    expect(tracker.update(2, 7)).toBeNull();
+    const escape = tracker.update(0, 8);
+    expect(escape?.points).toBe(2 * ESCAPE_POINTS_PER_STAR);
+    expect(tracker.update(0, 9)).toBeNull();
+  });
+
+  it('ignores short flare-ups that never stick', () => {
+    const tracker = new EscapeScoreTracker();
+    expect(tracker.update(1, 1)).toBeNull();
+    expect(tracker.update(0, 2)).toBeNull();
+    expect(tracker.totalScore).toBe(0);
   });
 });

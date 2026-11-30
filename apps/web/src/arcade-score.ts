@@ -393,6 +393,219 @@ export class AirScoreTracker {
   }
 }
 
+export const MIN_SMASH_SPEED_MPS = 6;
+export const SMASH_CONTACT_CLEARANCE_METERS = 0.14;
+export const SMASH_COMBO_WINDOW_SECONDS = 4;
+export const SMASH_ACTOR_COOLDOWN_SECONDS = 3;
+export const SMASH_EVENT_COOLDOWN_SECONDS = 0.5;
+export const MAX_SMASH_COMBO = 5;
+
+export interface SmashScoreEvent {
+  readonly actorId: string;
+  readonly points: number;
+  readonly totalScore: number;
+  readonly combo: number;
+}
+
+/** Awards points for ramming ambient traffic vehicles at speed. */
+export class SmashScoreTracker {
+  private score = 0;
+  private previousPosition: Readonly<{ x: number; y: number }> | null = null;
+  private readonly actorAwardTimes = new Map<string, number>();
+  private lastAwardAtSeconds = Number.NEGATIVE_INFINITY;
+  private combo = 0;
+
+  get totalScore(): number {
+    return this.score;
+  }
+
+  reset(): void {
+    this.score = 0;
+    this.resetPosition();
+    this.lastAwardAtSeconds = Number.NEGATIVE_INFINITY;
+    this.combo = 0;
+  }
+
+  resetPosition(): void {
+    this.previousPosition = null;
+    this.actorAwardTimes.clear();
+  }
+
+  update(
+    player: PlayerPose,
+    actors: readonly AmbientActorState[],
+    origin: Readonly<LonLat>,
+    elapsedSeconds: number,
+  ): SmashScoreEvent | null {
+    const now = Number.isFinite(elapsedSeconds) ? elapsedSeconds : 0;
+    const currentPosition = { x: player.position.x, y: player.position.y };
+    const previousPosition = this.previousPosition ?? currentPosition;
+    const speed = Math.abs(player.speedMetersPerSecond);
+    const vehicle = getVehicleDefinition(player.vehicleId);
+    const activeActors = new Set(actors.map((actor) => actor.id));
+    for (const actorId of this.actorAwardTimes.keys()) {
+      if (!activeActors.has(actorId)) this.actorAwardTimes.delete(actorId);
+    }
+
+    let candidate: SmashScoreEvent | null = null;
+    for (const actor of actors) {
+      if (actor.kind !== 'vehicle') continue;
+      const position = lonLatToLocalMeters(actor.position, origin);
+      const sweptClearance = sweptVehicleClearanceMeters(
+        previousPosition,
+        currentPosition,
+        player.headingRadians,
+        position,
+        vehicle.dimensions.length,
+        vehicle.dimensions.width,
+      );
+      if (
+        speed < MIN_SMASH_SPEED_MPS ||
+        sweptClearance > SMASH_CONTACT_CLEARANCE_METERS ||
+        now - (this.actorAwardTimes.get(actor.id) ?? Number.NEGATIVE_INFINITY) <
+          SMASH_ACTOR_COOLDOWN_SECONDS ||
+        now - this.lastAwardAtSeconds < SMASH_EVENT_COOLDOWN_SECONDS
+      ) {
+        continue;
+      }
+      const points = Math.round(90 + speed * 8);
+      if (!candidate || points > candidate.points) {
+        candidate = { actorId: actor.id, points, totalScore: 0, combo: 0 };
+      }
+    }
+
+    this.previousPosition = currentPosition;
+    if (!candidate) return null;
+
+    this.combo =
+      now - this.lastAwardAtSeconds <= SMASH_COMBO_WINDOW_SECONDS
+        ? Math.min(MAX_SMASH_COMBO, this.combo + 1)
+        : 1;
+    this.lastAwardAtSeconds = now;
+    this.actorAwardTimes.set(candidate.actorId, now);
+    const points = candidate.points * this.combo;
+    this.score += points;
+    return { ...candidate, points, totalScore: this.score, combo: this.combo };
+  }
+}
+
+export const MIN_RUSH_SPEED_MPS = 27.8;
+export const RUSH_TICK_SECONDS = 1;
+export const RUSH_BASE_POINTS = 40;
+export const RUSH_COMBO_POINTS = 20;
+export const RUSH_COMBO_WINDOW_SECONDS = 5;
+export const MAX_RUSH_COMBO = 5;
+
+export interface SpeedScoreEvent {
+  readonly speedMetersPerSecond: number;
+  readonly points: number;
+  readonly totalScore: number;
+  readonly combo: number;
+}
+
+/** Awards a tick of points for every second sustained above the rush threshold. */
+export class SpeedScoreTracker {
+  private score = 0;
+  private combo = 0;
+  private rushSeconds = 0;
+  private lastUpdateAtSeconds: number | null = null;
+  private lastAwardAtSeconds = Number.NEGATIVE_INFINITY;
+
+  get totalScore(): number {
+    return this.score;
+  }
+
+  reset(): void {
+    this.score = 0;
+    this.combo = 0;
+    this.rushSeconds = 0;
+    this.lastUpdateAtSeconds = null;
+    this.lastAwardAtSeconds = Number.NEGATIVE_INFINITY;
+  }
+
+  update(speedMetersPerSecond: number, elapsedSeconds: number): SpeedScoreEvent | null {
+    const now = Number.isFinite(elapsedSeconds) ? elapsedSeconds : 0;
+    const previous = this.lastUpdateAtSeconds;
+    this.lastUpdateAtSeconds = now;
+    const deltaSeconds =
+      previous === null ? 0 : Math.max(0, Math.min(RUSH_TICK_SECONDS, now - previous));
+    let event: SpeedScoreEvent | null = null;
+
+    if (Math.abs(speedMetersPerSecond) >= MIN_RUSH_SPEED_MPS) {
+      this.rushSeconds += deltaSeconds;
+      while (this.rushSeconds >= RUSH_TICK_SECONDS) {
+        this.rushSeconds -= RUSH_TICK_SECONDS;
+        this.combo =
+          now - this.lastAwardAtSeconds <= RUSH_COMBO_WINDOW_SECONDS
+            ? Math.min(MAX_RUSH_COMBO, this.combo + 1)
+            : 1;
+        this.lastAwardAtSeconds = now;
+        const points = RUSH_BASE_POINTS + (this.combo - 1) * RUSH_COMBO_POINTS;
+        this.score += points;
+        event = {
+          speedMetersPerSecond,
+          points,
+          totalScore: this.score,
+          combo: this.combo,
+        };
+      }
+    } else if (now - this.lastAwardAtSeconds > RUSH_COMBO_WINDOW_SECONDS) {
+      this.combo = 0;
+    }
+    return event;
+  }
+}
+
+export const MIN_ESCAPE_HELD_SECONDS = 5;
+export const ESCAPE_POINTS_PER_STAR = 300;
+
+export interface EscapeScoreEvent {
+  readonly wantedLevel: number;
+  readonly points: number;
+  readonly totalScore: number;
+  readonly combo: number;
+}
+
+/** Rewards shaking a sustained wanted level back down to zero. */
+export class EscapeScoreTracker {
+  private score = 0;
+  private previousLevel = 0;
+  private levelSeconds = 0;
+  private lastUpdateAtSeconds: number | null = null;
+
+  get totalScore(): number {
+    return this.score;
+  }
+
+  reset(): void {
+    this.score = 0;
+    this.previousLevel = 0;
+    this.levelSeconds = 0;
+    this.lastUpdateAtSeconds = null;
+  }
+
+  update(wantedLevel: number, elapsedSeconds: number): EscapeScoreEvent | null {
+    const now = Number.isFinite(elapsedSeconds) ? elapsedSeconds : 0;
+    const previous = this.lastUpdateAtSeconds;
+    this.lastUpdateAtSeconds = now;
+    const deltaSeconds = previous === null ? 0 : Math.max(0, Math.min(5, now - previous));
+    this.levelSeconds += deltaSeconds;
+
+    const level = Math.max(0, Math.floor(wantedLevel));
+    if (level === this.previousLevel) return null;
+    const previousLevel = this.previousLevel;
+    const heldSeconds = this.levelSeconds;
+    this.previousLevel = level;
+    this.levelSeconds = 0;
+
+    if (level !== 0 || previousLevel < 1 || heldSeconds < MIN_ESCAPE_HELD_SECONDS) {
+      return null;
+    }
+    const points = ESCAPE_POINTS_PER_STAR * previousLevel;
+    this.score += points;
+    return { wantedLevel: previousLevel, points, totalScore: this.score, combo: 1 };
+  }
+}
 export function sweptVehicleClearanceMeters(
   start: Readonly<{ x: number; y: number }>,
   end: Readonly<{ x: number; y: number }>,

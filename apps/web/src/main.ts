@@ -262,7 +262,7 @@ function recordArcadeReward(
   totalScore: number,
   points: number,
   combo: number,
-  label: 'COMBO' | 'DRIFT' | 'NEAR MISS' | 'AIR',
+  label: 'COMBO' | 'DRIFT' | 'NEAR MISS' | 'AIR' | 'SMASH' | 'SPEED' | 'ESCAPE',
 ): void {
   const score = Math.max(0, Math.floor(totalScore));
   arcadeScore.textContent = score.toLocaleString('en-US');
@@ -778,6 +778,19 @@ async function initializeWorld(): Promise<void> {
     runtime.setAirScoreHandler((event) => {
       recordArcadeReward(event.totalScore, event.points, event.combo, 'AIR');
     });
+    runtime.setSmashScoreHandler((event) => {
+      recordArcadeReward(event.totalScore, event.points, event.combo, 'SMASH');
+      multiplayer?.sendImpactReport(
+        'vehicle',
+        Math.min(100, Math.max(25, Math.round(event.points / 3.5))),
+      );
+    });
+    runtime.setSpeedScoreHandler((event) => {
+      recordArcadeReward(event.totalScore, event.points, event.combo, 'SPEED');
+    });
+    runtime.setEscapeScoreHandler((event) => {
+      recordArcadeReward(event.totalScore, event.points, event.combo, 'ESCAPE');
+    });
     if (currentProfile?.activeMission) renderActiveMission();
     statusMessage = 'Physics ready — streaming nearby streets';
     connectMultiplayer();
@@ -834,6 +847,7 @@ function frame(now: number): void {
     lastWantedReportAt = now + 500;
   }
   renderWantedHud(wanted.wantedLevel, wantedSystem.heat, now);
+  runtime?.noteWantedLevel(wanted.wantedLevel, elapsedSeconds);
 
   if (gameMap.isLoaded()) {
     if (now >= nextStreetQueryAt) {

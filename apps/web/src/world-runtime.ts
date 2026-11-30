@@ -16,12 +16,18 @@ import type { RemotePlayerRenderState } from './remote-player-store';
 import {
   AirScoreTracker,
   DriftScoreTracker,
+  EscapeScoreTracker,
   NearMissScoreTracker,
   PedestrianScoreTracker,
+  SmashScoreTracker,
+  SpeedScoreTracker,
   type AirScoreEvent,
   type DriftScoreEvent,
+  type EscapeScoreEvent,
   type NearMissScoreEvent,
   type PedestrianImpactScore,
+  type SmashScoreEvent,
+  type SpeedScoreEvent,
 } from './arcade-score';
 
 export class WorldRuntime {
@@ -38,6 +44,12 @@ export class WorldRuntime {
   private nearMissScoreHandler: ((event: NearMissScoreEvent) => void) | null = null;
   private readonly airScore = new AirScoreTracker();
   private airScoreHandler: ((event: AirScoreEvent) => void) | null = null;
+  private readonly smashScore = new SmashScoreTracker();
+  private smashScoreHandler: ((event: SmashScoreEvent) => void) | null = null;
+  private readonly speedScore = new SpeedScoreTracker();
+  private speedScoreHandler: ((event: SpeedScoreEvent) => void) | null = null;
+  private readonly escapeScore = new EscapeScoreTracker();
+  private escapeScoreHandler: ((event: EscapeScoreEvent) => void) | null = null;
 
   private constructor(
     private readonly renderer: WorldRenderer,
@@ -119,6 +131,18 @@ export class WorldRuntime {
     this.airScoreHandler = handler;
   }
 
+  setSmashScoreHandler(handler: ((event: SmashScoreEvent) => void) | null): void {
+    this.smashScoreHandler = handler;
+  }
+
+  setSpeedScoreHandler(handler: ((event: SpeedScoreEvent) => void) | null): void {
+    this.speedScoreHandler = handler;
+  }
+
+  setEscapeScoreHandler(handler: ((event: EscapeScoreEvent) => void) | null): void {
+    this.escapeScoreHandler = handler;
+  }
+
   setBrakeInput(brake: number): void {
     this.renderer.setBrakeInput(brake);
   }
@@ -163,6 +187,9 @@ export class WorldRuntime {
     this.driftScore.reset();
     this.nearMissScore.reset();
     this.airScore.reset();
+    this.smashScore.reset();
+    this.speedScore.reset();
+    this.escapeScore.reset();
     this.renderer.setRoute(null);
     this.renderer.setMissionMarkers([]);
     this.updateChunks(origin);
@@ -176,6 +203,30 @@ export class WorldRuntime {
     this.pedestrianScore.resetPosition();
     this.driftScore.resetStreak();
     this.nearMissScore.resetPosition();
+    this.smashScore.resetPosition();
+  }
+
+  /** Feed the client wanted-star mirror into escape scoring; runs on the render clock. */
+  noteWantedLevel(wantedLevel: number, elapsedSeconds: number): void {
+    const escapeEvent = this.escapeScore.update(wantedLevel, elapsedSeconds);
+    if (escapeEvent) {
+      this.escapeScoreHandler?.({
+        ...escapeEvent,
+        totalScore: this.combinedArcadeScore(),
+      });
+    }
+  }
+
+  private combinedArcadeScore(): number {
+    return (
+      this.pedestrianScore.totalScore +
+      this.driftScore.totalScore +
+      this.nearMissScore.totalScore +
+      this.airScore.totalScore +
+      this.smashScore.totalScore +
+      this.speedScore.totalScore +
+      this.escapeScore.totalScore
+    );
   }
 
   render(
@@ -200,10 +251,7 @@ export class WorldRuntime {
       );
       this.pedestrianImpactHandler?.({
         ...event,
-        totalScore:
-          this.pedestrianScore.totalScore +
-          this.driftScore.totalScore +
-          this.nearMissScore.totalScore,
+        totalScore: this.combinedArcadeScore(),
       });
     }
     const driftEvent = this.driftScore.update(
@@ -214,10 +262,7 @@ export class WorldRuntime {
     if (driftEvent) {
       this.driftScoreHandler?.({
         ...driftEvent,
-        totalScore:
-          this.pedestrianScore.totalScore +
-          driftEvent.totalScore +
-          this.nearMissScore.totalScore,
+        totalScore: this.combinedArcadeScore(),
       });
     }
     const nearMissEvent = this.nearMissScore.update(
@@ -229,10 +274,7 @@ export class WorldRuntime {
     if (nearMissEvent) {
       this.nearMissScoreHandler?.({
         ...nearMissEvent,
-        totalScore:
-          this.pedestrianScore.totalScore +
-          this.driftScore.totalScore +
-          nearMissEvent.totalScore,
+        totalScore: this.combinedArcadeScore(),
       });
     }
     const airEvent = this.airScore.update(
@@ -243,11 +285,21 @@ export class WorldRuntime {
     if (airEvent) {
       this.airScoreHandler?.({
         ...airEvent,
-        totalScore:
-          this.pedestrianScore.totalScore +
-          this.driftScore.totalScore +
-          this.nearMissScore.totalScore +
-          airEvent.totalScore,
+        totalScore: this.combinedArcadeScore(),
+      });
+    }
+    const smashEvent = this.smashScore.update(player, actors, state.origin, elapsedSeconds);
+    if (smashEvent) {
+      this.smashScoreHandler?.({
+        ...smashEvent,
+        totalScore: this.combinedArcadeScore(),
+      });
+    }
+    const speedEvent = this.speedScore.update(player.speedMetersPerSecond, elapsedSeconds);
+    if (speedEvent) {
+      this.speedScoreHandler?.({
+        ...speedEvent,
+        totalScore: this.combinedArcadeScore(),
       });
     }
     this.renderer.render(state, elapsedSeconds, deltaSeconds, remotePlayers);
